@@ -1,6 +1,7 @@
 extends Node
 
-## Static catalog of all 16 toys (4 tabs), 4 room themes, and 8 outfits.
+## Static catalog of all 16 toys (4 tabs; Grab Hand is a dedicated bottom-right button),
+## 4 room themes, 8 outfits, and KO Level-Up unlock progression.
 
 const LAYER_WALLS := 1
 const LAYER_RAGDOLL := 2
@@ -8,26 +9,41 @@ const LAYER_TOYS := 4
 const LAYER_ZONES := 8
 
 const TOYS: Array[Dictionary] = [
-	# Tab 0 — Hands & Fun (All 4 free!)
-	{"id": "grab", "tab": 0, "name": "Grab & Fling", "icon": "res://assets/icons/toy_01.png", "cost": 0, "mode": "grab"},
-	{"id": "feather", "tab": 0, "name": "Tickle Feather", "icon": "res://assets/icons/toy_02.png", "cost": 0, "mode": "feather"},
-	{"id": "glove", "tab": 0, "name": "Spring Glove", "icon": "res://assets/icons/toy_03.png", "cost": 0, "mode": "glove"},
-	{"id": "trampoline", "tab": 0, "name": "Trampoline", "icon": "res://assets/icons/toy_04.png", "cost": 0, "mode": "trampoline"},
-	# Tab 1 — Launchers & Splats (All 4 free! 8 total free from second 1)
-	{"id": "paintball", "tab": 1, "name": "Paintball", "icon": "res://assets/icons/toy_05.png", "cost": 0, "mode": "paintball"},
-	{"id": "pie", "tab": 1, "name": "Cream Pie", "icon": "res://assets/icons/toy_06.png", "cost": 0, "mode": "pie"},
-	{"id": "balloon", "tab": 1, "name": "Water Balloon", "icon": "res://assets/icons/toy_07.png", "cost": 0, "mode": "balloon"},
-	{"id": "confetti", "tab": 1, "name": "Confetti Cannon", "icon": "res://assets/icons/toy_08.png", "cost": 0, "mode": "confetti"},
-	# Tab 2 — Crazy Physics Toys (30 - 80 coins)
-	{"id": "balls", "tab": 2, "name": "Balls & Ducks", "icon": "res://assets/icons/toy_09.png", "cost": 30, "mode": "balls"},
-	{"id": "fan", "tab": 2, "name": "Turbo Fan", "icon": "res://assets/icons/toy_10.png", "cost": 45, "mode": "fan"},
-	{"id": "magnet", "tab": 2, "name": "Gravity Vortex", "icon": "res://assets/icons/toy_11.png", "cost": 60, "mode": "magnet"},
-	{"id": "zerog", "tab": 2, "name": "Zero-G Switch", "icon": "res://assets/icons/toy_12.png", "cost": 75, "mode": "zerog"},
-	# Tab 3 — Elemental Magic (50 - 120 coins)
-	{"id": "freeze", "tab": 3, "name": "Freeze Ray", "icon": "res://assets/icons/toy_13.png", "cost": 50, "mode": "freeze"},
-	{"id": "bubble", "tab": 3, "name": "Soap Bubble", "icon": "res://assets/icons/toy_14.png", "cost": 70, "mode": "bubble"},
-	{"id": "bomb", "tab": 3, "name": "Popcorn Bomb", "icon": "res://assets/icons/toy_15.png", "cost": 95, "mode": "bomb"},
-	{"id": "anvil", "tab": 3, "name": "Plush Anvil", "icon": "res://assets/icons/toy_16.png", "cost": 120, "mode": "anvil"},
+	# Tab 0 — Slapstick & Fun (All 4 FREE from second 1!)
+	{"id": "glove", "tab": 0, "name": "Punch", "hint": "Tap anywhere to PUNCH!", "icon": "res://assets/icons/toy_03.png", "cost": 0},
+	{"id": "popgun", "tab": 0, "name": "Pop Gun", "hint": "Tap or hold to BLAST corks!", "icon": "res://assets/icons/toy_popgun.png", "cost": 0},
+	{"id": "feather", "tab": 0, "name": "Tickle", "hint": "Rub Buddy to make him GIGGLE!", "icon": "res://assets/icons/toy_02.png", "cost": 0},
+	{"id": "trampoline", "tab": 0, "name": "Bounce", "hint": "Tap to place a bouncy Trampoline!", "icon": "res://assets/icons/toy_04.png", "cost": 0},
+
+	# Tab 1 — Splats & Zappers (All 4 FREE from second 1!)
+	{"id": "paintball", "tab": 1, "name": "Paint", "hint": "Tap or hold to SPLAT paint!", "icon": "res://assets/icons/toy_05.png", "cost": 0},
+	{"id": "pie", "tab": 1, "name": "Pie", "hint": "Tap anywhere to throw a Cream Pie!", "icon": "res://assets/icons/toy_06.png", "cost": 0},
+	{"id": "balloon", "tab": 1, "name": "Water", "hint": "Tap to SPLASH & wash paint!", "icon": "res://assets/icons/toy_07.png", "cost": 0},
+	{"id": "zapper", "tab": 1, "name": "Zapper", "hint": "Tap to ZAP Buddy with silly sparks!", "icon": "res://assets/icons/toy_zapper.png", "cost": 0},
+
+	# Tab 2 — Big Guns & Boom (Unlock via KO Bar OR Coins!)
+	{"id": "plunger", "tab": 2, "name": "Plunger", "hint": "Tap to shoot a giant Plunger!", "icon": "res://assets/icons/toy_plunger.png", "cost": 30},
+	{"id": "bazooka", "tab": 2, "name": "Rocket", "hint": "Tap to launch a cartoon Rocket!", "icon": "res://assets/icons/toy_bazooka.png", "cost": 55},
+	{"id": "bomb", "tab": 2, "name": "Bomb", "hint": "Tap to drop a ticking Popcorn Bomb!", "icon": "res://assets/icons/toy_15.png", "cost": 75},
+	{"id": "anvil", "tab": 2, "name": "Anvil", "hint": "Tap to drop a heavy Plush Anvil!", "icon": "res://assets/icons/toy_16.png", "cost": 95},
+
+	# Tab 3 — Funny Machines & Magic (Unlock via KO Bar OR Coins!)
+	{"id": "chipper", "tab": 3, "name": "Chipper", "hint": "Tap to spawn Cartoon Chipper! Toss Buddy in!", "icon": "res://assets/icons/toy_chipper.png", "cost": 50},
+	{"id": "mixer", "tab": 3, "name": "Spinner", "hint": "Tap to spawn Spin-Cycle Washer!", "icon": "res://assets/icons/toy_mixer.png", "cost": 70},
+	{"id": "freeze", "tab": 3, "name": "Freeze", "hint": "Tap Buddy to freeze him in an Ice Cube!", "icon": "res://assets/icons/toy_13.png", "cost": 40},
+	{"id": "balls", "tab": 3, "name": "Ducks", "hint": "Tap to toss squeaky Ducks & Balls!", "icon": "res://assets/icons/toy_09.png", "cost": 35},
+]
+
+# Order in which filling the KO Progress Bar automatically unlocks crazy new machines & guns!
+const KO_UNLOCK_ORDER: Array[String] = [
+	"chipper",
+	"plunger",
+	"bazooka",
+	"mixer",
+	"bomb",
+	"freeze",
+	"anvil",
+	"balls",
 ]
 
 const TAB_ICONS: Array[String] = [
@@ -45,7 +61,6 @@ const ROOMS: Array[Dictionary] = [
 		"gravity_scale": 1.0,
 		"floor_friction": 0.55,
 		"floor_bounce": 0.35,
-		"tint": Color(1.0, 0.96, 0.88),
 	},
 	{
 		"id": "space",
@@ -54,7 +69,6 @@ const ROOMS: Array[Dictionary] = [
 		"gravity_scale": 0.58,
 		"floor_friction": 0.45,
 		"floor_bounce": 0.48,
-		"tint": Color(0.24, 0.36, 0.62),
 	},
 	{
 		"id": "park",
@@ -63,7 +77,6 @@ const ROOMS: Array[Dictionary] = [
 		"gravity_scale": 1.0,
 		"floor_friction": 0.62,
 		"floor_bounce": 0.52,
-		"tint": Color(0.45, 0.82, 0.98),
 	},
 	{
 		"id": "candy",
@@ -72,7 +85,6 @@ const ROOMS: Array[Dictionary] = [
 		"gravity_scale": 1.0,
 		"floor_friction": 0.08,
 		"floor_bounce": 0.42,
-		"tint": Color(0.92, 0.85, 1.0),
 	},
 ]
 
@@ -96,11 +108,13 @@ const PAINT_COLORS: Array[Color] = [
 	Color(1.0, 0.50, 0.18),
 ]
 
+
 func get_toy(toy_id: String) -> Dictionary:
 	for t in TOYS:
 		if t["id"] == toy_id:
 			return t
 	return TOYS[0]
+
 
 func get_toys_for_tab(tab_idx: int) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
@@ -109,11 +123,13 @@ func get_toys_for_tab(tab_idx: int) -> Array[Dictionary]:
 			out.append(t)
 	return out
 
+
 func get_room(room_id: String) -> Dictionary:
 	for r in ROOMS:
 		if r["id"] == room_id:
 			return r
 	return ROOMS[0]
+
 
 func get_outfit(outfit_id: String) -> Dictionary:
 	for o in OUTFITS:

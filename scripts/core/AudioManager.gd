@@ -1,13 +1,19 @@
 extends Node
 
-## AudioStreamRandomizer SFX pool + seamless BGM player with Master Limiter safety.
+## AudioStreamRandomizer SFX pool + Dedicated Cartoon Spoken Voice Player + Seamless BGM.
 
 const POOL_SIZE := 14
 
 var _players: Array[AudioStreamPlayer] = []
 var _pool_cursor: int = 0
+var _voice_player: AudioStreamPlayer
 var _bgm_player: AudioStreamPlayer
+
 var _randomizers: Dictionary = {}
+var _voice_groups: Dictionary = {}
+var _last_voice_idx: Dictionary = {}
+var _last_voice_ms: int = 0
+
 var _coin_streams: Array[AudioStream] = []
 var _coin_streak: int = 0
 var _coin_reset_timer: float = 0.0
@@ -15,14 +21,19 @@ var _last_play_ms: Dictionary = {}
 
 
 func _ready() -> void:
-	# Create SFX player ring buffer
 	for i in range(POOL_SIZE):
 		var p := AudioStreamPlayer.new()
 		p.bus = &"SFX"
 		add_child(p)
 		_players.append(p)
 
-	# Build AudioStreamRandomizer groups (±12–18% pitch shift + multiple streams)
+	# Dedicated non-overlapping spoken cartoon voice channel so Buddy's funny lines are crystal clear!
+	_voice_player = AudioStreamPlayer.new()
+	_voice_player.bus = &"SFX"
+	_voice_player.volume_db = 4.0
+	add_child(_voice_player)
+
+	# Sound effects groups
 	_register_group("thud_soft", ["res://assets/audio/thud_soft_1.wav", "res://assets/audio/thud_soft_2.wav"], 1.15)
 	_register_group("thud_med", ["res://assets/audio/thud_med.wav", "res://assets/audio/thud_soft_2.wav"], 1.14)
 	_register_group("thud_heavy", ["res://assets/audio/thud_heavy.wav", "res://assets/audio/thud_med.wav"], 1.12)
@@ -41,15 +52,66 @@ func _ready() -> void:
 	_register_group("wash", ["res://assets/audio/wash_bubbles.wav"], 1.08)
 	_register_group("ui_pop", ["res://assets/audio/ui_pop.wav"], 1.12)
 	_register_group("unlock", ["res://assets/audio/unlock_fanfare.wav"], 1.02)
+	# New v2.0 Guns, Machines & KO Fanfare SFX
+	_register_group("pop_gun", ["res://assets/audio/pop_gun.wav"], 1.16)
+	_register_group("zap_electric", ["res://assets/audio/zap_electric.wav"], 1.12)
+	_register_group("plunger_thwock", ["res://assets/audio/plunger_thwock.wav"], 1.15)
+	_register_group("rocket_whoosh", ["res://assets/audio/rocket_whoosh.wav"], 1.08)
+	_register_group("rocket_boom", ["res://assets/audio/rocket_boom.wav"], 1.10)
+	_register_group("chipper_rumble", ["res://assets/audio/chipper_rumble.wav"], 1.06)
+	_register_group("mixer_spin", ["res://assets/audio/mixer_spin.wav"], 1.08)
+	_register_group("ko_fanfare", ["res://assets/audio/ko_fanfare.wav"], 1.02)
+
+	# 25 Hilarious Spoken Buddy Cartoon Voice Lines!
+	_register_voices("hurt", [
+		"res://assets/audio/voices/hurt_1.mp3",
+		"res://assets/audio/voices/hurt_2.mp3",
+		"res://assets/audio/voices/hurt_3.mp3",
+		"res://assets/audio/voices/hurt_4.mp3",
+		"res://assets/audio/voices/hurt_5.mp3",
+		"res://assets/audio/voices/hurt_6.mp3",
+	])
+	_register_voices("big_hurt", [
+		"res://assets/audio/voices/big_hurt_1.mp3",
+		"res://assets/audio/voices/big_hurt_2.mp3",
+		"res://assets/audio/voices/big_hurt_3.mp3",
+		"res://assets/audio/voices/big_hurt_4.mp3",
+	])
+	_register_voices("grab", [
+		"res://assets/audio/voices/grab_1.mp3",
+		"res://assets/audio/voices/grab_2.mp3",
+		"res://assets/audio/voices/grab_3.mp3",
+	])
+	_register_voices("tickle", [
+		"res://assets/audio/voices/tickle_1.mp3",
+		"res://assets/audio/voices/tickle_2.mp3",
+		"res://assets/audio/voices/tickle_3.mp3",
+	])
+	_register_voices("splat", [
+		"res://assets/audio/voices/splat_1.mp3",
+		"res://assets/audio/voices/splat_2.mp3",
+	])
+	_register_voices("zap", [
+		"res://assets/audio/voices/zap_1.mp3",
+		"res://assets/audio/voices/zap_2.mp3",
+	])
+	_register_voices("freeze", ["res://assets/audio/voices/freeze_1.mp3"])
+	_register_voices("machine_chipper", ["res://assets/audio/voices/machine_1.mp3"])
+	_register_voices("machine_mixer", ["res://assets/audio/voices/machine_2.mp3"])
+	_register_voices("ko", [
+		"res://assets/audio/voices/ko_1.mp3",
+		"res://assets/audio/voices/ko_2.mp3",
+	])
 
 	for p in ["res://assets/audio/coin_1.wav", "res://assets/audio/coin_2.wav", "res://assets/audio/coin_3.wav"]:
 		var st := load(p) as AudioStream
 		if st != null:
 			_coin_streams.append(st)
 
-	# Background marimba/ukulele music loop
+	# Background marimba/ukulele music loop (gentle so Buddy's voice stands out!)
 	_bgm_player = AudioStreamPlayer.new()
 	_bgm_player.bus = &"Music"
+	_bgm_player.volume_db = -4.0
 	var bgm := load("res://assets/audio/bgm_playroom.wav")
 	if bgm is AudioStreamWAV:
 		var wav: AudioStreamWAV = bgm.duplicate()
@@ -86,6 +148,16 @@ func _register_group(key: String, paths: Array[String], pitch_shift: float) -> v
 		_randomizers[key] = rand
 
 
+func _register_voices(category: String, paths: Array[String]) -> void:
+	var arr: Array[AudioStream] = []
+	for p in paths:
+		var st := load(p) as AudioStream
+		if st != null:
+			arr.append(st)
+	if not arr.is_empty():
+		_voice_groups[category] = arr
+
+
 func _sync_buses() -> void:
 	var sfx_idx := AudioServer.get_bus_index(&"SFX")
 	var mus_idx := AudioServer.get_bus_index(&"Music")
@@ -93,6 +165,26 @@ func _sync_buses() -> void:
 		AudioServer.set_bus_mute(sfx_idx, SaveManager.mute_sfx)
 	if mus_idx >= 0:
 		AudioServer.set_bus_mute(mus_idx, SaveManager.mute_music)
+
+
+func play_voice(category: String, interrupt: bool = false, min_gap_ms: int = 650) -> void:
+	if SaveManager.mute_sfx or not _voice_groups.has(category):
+		return
+	var now := Time.get_ticks_msec()
+	if not interrupt:
+		if _voice_player.playing or (now - _last_voice_ms < min_gap_ms):
+			return
+	_last_voice_ms = now
+
+	var arr: Array = _voice_groups[category]
+	var idx := randi() % arr.size()
+	if arr.size() > 1 and idx == int(_last_voice_idx.get(category, -1)):
+		idx = (idx + 1) % arr.size()
+	_last_voice_idx[category] = idx
+
+	_voice_player.stream = arr[idx]
+	_voice_player.pitch_scale = randf_range(1.06, 1.18) # Extra playful cartoon energy!
+	_voice_player.play()
 
 
 func play_sfx(key: String, volume_db: float = 0.0, min_gap_ms: int = 35) -> void:
@@ -116,7 +208,7 @@ func play_coin_pickup() -> void:
 	if SaveManager.mute_sfx or _coin_streams.is_empty():
 		return
 	var now := Time.get_ticks_msec()
-	if now - int(_last_play_ms.get("_coin", 0)) < 40:
+	if now - int(_last_play_ms.get("_coin", 0)) < 45:
 		return
 	_last_play_ms["_coin"] = now
 
@@ -124,7 +216,7 @@ func play_coin_pickup() -> void:
 	var p := _players[_pool_cursor]
 	_pool_cursor = (_pool_cursor + 1) % POOL_SIZE
 	p.stream = _coin_streams[idx]
-	p.volume_db = -3.0
+	p.volume_db = -4.0
 	p.pitch_scale = 1.0 + minf(float(_coin_streak) * 0.045, 0.36)
 	p.play()
 	_coin_streak = mini(_coin_streak + 1, 10)

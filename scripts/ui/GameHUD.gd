@@ -1,9 +1,11 @@
 class_name GameHUD
 extends CanvasLayer
 
-## Zero-reading, safe-area responsive kid-friendly HUD for phones & tablets (portrait & landscape).
-## Features top action bar, 4-tab bottom toy dock, Outfits modal, Rooms modal,
-## and Settings modal with a 2-second press-and-hold Parent Unlock Everything gate.
+## v2.0 Kid-Friendly Responsive HUD for Phones (Portrait & Landscape) & Tablets:
+## - Top Bar: Coins + Outfits + Rooms + Wash + Settings
+## - Kick-the-Buddy KO Progress Bar (fills on hits/blasts -> Level Up & auto-unlocks machines/guns!)
+## - Dedicated Big Circular GRAB HAND Button on bottom-right (outside the bottom menu!)
+## - Generous Bottom 4-Tab Toy Dock with crisp icons + 1-word labels + tap-to-show hint toast!
 
 signal toy_selected(toy_id: String)
 signal wash_requested()
@@ -12,7 +14,16 @@ signal reset_room_requested()
 var _font: Font
 var _root: Control
 var _top_bar: PanelContainer
+var _ko_panel: PanelContainer
+var _ko_bar: ProgressBar
+var _ko_level_lbl: Label
+var _ko_next_icon: TextureRect
 var _bottom_dock: PanelContainer
+var _grab_btn: Button
+var _hint_panel: PanelContainer
+var _hint_label: Label
+var _hint_tween: Tween
+
 var _coin_label: Label
 var _coin_icon: TextureRect
 var _fps_label: Label
@@ -21,7 +32,6 @@ var _tab_buttons: Array[Button] = []
 var _toy_row: HBoxContainer
 var _current_tab: int = 0
 var _selected_toy: String = "grab"
-var _zero_g_active: bool = false
 
 # Modals
 var _modal_backdrop: Control
@@ -36,8 +46,8 @@ var _parent_hold_time: float = 0.0
 var _parent_bar: ProgressBar
 var _parent_btn: Button
 
-var top_safe_inset: float = 96.0
-var bottom_safe_inset: float = 196.0
+var top_safe_inset: float = 156.0
+var bottom_safe_inset: float = 208.0
 
 
 func _ready() -> void:
@@ -50,16 +60,22 @@ func _ready() -> void:
 	add_child(_root)
 
 	_build_top_bar()
+	_build_ko_bar()
 	_build_bottom_dock()
+	_build_grab_hand_button()
+	_build_hint_toast()
 	_build_fps_label()
 	_build_modal_shell()
 
 	SaveManager.coins_changed.connect(_on_coins_changed)
-	SaveManager.unlock_changed.connect(_refresh_toy_buttons)
+	SaveManager.unlock_changed.connect(_refresh_all_unlocks)
 	SaveManager.prefs_changed.connect(_sync_fps_visibility)
+	SaveManager.ko_progress_changed.connect(_on_ko_progress_changed)
 
 	_on_coins_changed(SaveManager.coins)
+	_on_ko_progress_changed(SaveManager.ko_progress, SaveManager.get_ko_max(), SaveManager.ko_level)
 	_select_tab(0)
+	_update_grab_visual()
 	_sync_fps_visibility()
 	refresh_safe_layout()
 
@@ -74,17 +90,16 @@ func get_coin_target_pos() -> Vector2:
 	return Vector2(96, 64)
 
 
-func set_zero_g_visual(enabled: bool) -> void:
-	_zero_g_active = enabled
-	_refresh_toy_buttons()
-
-
 func is_point_over_hud(screen_pos: Vector2) -> bool:
 	if _modal_open:
 		return true
 	if _top_bar != null and _top_bar.get_global_rect().grow(6.0).has_point(screen_pos):
 		return true
+	if _ko_panel != null and _ko_panel.get_global_rect().grow(4.0).has_point(screen_pos):
+		return true
 	if _bottom_dock != null and _bottom_dock.get_global_rect().grow(6.0).has_point(screen_pos):
+		return true
+	if _grab_btn != null and _grab_btn.get_global_rect().grow(8.0).has_point(screen_pos):
 		return true
 	return false
 
@@ -94,39 +109,69 @@ func refresh_safe_layout() -> void:
 	var win_size := Vector2(DisplayServer.window_get_size())
 	var safe_px := DisplayServer.get_display_safe_area()
 
-	var top_pad := 18.0
-	var bot_pad := 16.0
+	var top_pad := 16.0
+	var bot_pad := 14.0
 	var left_pad := 14.0
 	var right_pad := 14.0
 
 	if win_size.x > 1.0 and win_size.y > 1.0 and safe_px.size.x > 0 and safe_px.size.y > 0:
 		var scale_x := vp_size.x / win_size.x
 		var scale_y := vp_size.y / win_size.y
-		top_pad = maxf(18.0, float(safe_px.position.y) * scale_y + 8.0)
+		top_pad = maxf(16.0, float(safe_px.position.y) * scale_y + 6.0)
 		var bottom_cut := maxf(0.0, win_size.y - float(safe_px.position.y + safe_px.size.y))
-		bot_pad = maxf(14.0, bottom_cut * scale_y + 10.0)
-		left_pad = maxf(14.0, float(safe_px.position.x) * scale_x + 10.0)
+		bot_pad = maxf(12.0, bottom_cut * scale_y + 8.0)
+		left_pad = maxf(14.0, float(safe_px.position.x) * scale_x + 8.0)
 		var right_cut := maxf(0.0, win_size.x - float(safe_px.position.x + safe_px.size.x))
-		right_pad = maxf(14.0, right_cut * scale_x + 10.0)
+		right_pad = maxf(14.0, right_cut * scale_x + 8.0)
 
-	# Clamp dock width cleanly so wide tablets & landscape phones look balanced!
 	var usable_w := maxf(320.0, vp_size.x - left_pad - right_pad)
-	var top_w := minf(usable_w, 860.0)
-	var dock_w := minf(usable_w, 680.0)
 	var is_landscape := vp_size.x > vp_size.y
-	var dock_h := 164.0 if is_landscape else 192.0
-	var top_h := 84.0
 
+	# Top Bar
+	var top_w := minf(usable_w, 980.0)
+	var top_h := 76.0 if is_landscape else 82.0
 	_top_bar.position = Vector2((vp_size.x - top_w) * 0.5, top_pad)
 	_top_bar.size = Vector2(top_w, top_h)
 
-	_bottom_dock.position = Vector2((vp_size.x - dock_w) * 0.5, vp_size.y - bot_pad - dock_h)
-	_bottom_dock.size = Vector2(dock_w, dock_h)
+	# KO Progress Bar slim strip cleanly centered right under top bar
+	var ko_w := minf(top_w, 560.0)
+	var ko_h := 48.0
+	_ko_panel.position = Vector2((vp_size.x - ko_w) * 0.5, top_pad + top_h + 6.0)
+	_ko_panel.size = Vector2(ko_w, ko_h)
 
-	_fps_label.position = Vector2(left_pad + 6.0, top_pad + top_h + 6.0)
+	# Bottom Dock + Dedicated Big Circular Grab Hand Button!
+	var grab_sz := 116.0 if is_landscape else 108.0
+	if is_landscape:
+		# Generous wide bottom dock on landscape phones & tablets, big circular Grab button on right!
+		var dock_h := 178.0
+		var dock_w := clampf(usable_w - grab_sz - 28.0, 520.0, 920.0)
+		var total_w := dock_w + 18.0 + grab_sz
+		var start_x := (vp_size.x - total_w) * 0.5
+		_bottom_dock.position = Vector2(start_x, vp_size.y - bot_pad - dock_h)
+		_bottom_dock.size = Vector2(dock_w, dock_h)
+		_grab_btn.position = Vector2(start_x + dock_w + 18.0, vp_size.y - bot_pad - grab_sz - 24.0)
+		_grab_btn.size = Vector2(grab_sz, grab_sz)
+		bottom_safe_inset = bot_pad + dock_h + 6.0
+	else:
+		# Portrait phone/tablet: full-width bottom dock + floating big circular Grab Hand right above bottom-right!
+		var dock_h := 206.0
+		var dock_w := minf(usable_w, 680.0)
+		_bottom_dock.position = Vector2((vp_size.x - dock_w) * 0.5, vp_size.y - bot_pad - dock_h)
+		_bottom_dock.size = Vector2(dock_w, dock_h)
+		_grab_btn.position = Vector2(
+			vp_size.x - right_pad - grab_sz - 4.0,
+			_bottom_dock.position.y - grab_sz - 14.0
+		)
+		_grab_btn.size = Vector2(grab_sz, grab_sz)
+		bottom_safe_inset = bot_pad + dock_h + 6.0
 
-	top_safe_inset = top_pad + top_h + 6.0
-	bottom_safe_inset = bot_pad + dock_h + 6.0
+	# Hint toast centered right above bottom dock
+	var hw := minf(usable_w - 40.0, 520.0)
+	_hint_panel.size = Vector2(hw, 52.0)
+	_hint_panel.position = Vector2((vp_size.x - hw) * 0.5, _bottom_dock.position.y - 62.0)
+
+	_fps_label.position = Vector2(left_pad + 6.0, _ko_panel.position.y + ko_h + 6.0)
+	top_safe_inset = _ko_panel.position.y + ko_h + 6.0
 
 
 func _make_panel_style(bg: Color, border: Color, radius: int = 24, border_w: int = 4) -> StyleBoxFlat:
@@ -135,20 +180,20 @@ func _make_panel_style(bg: Color, border: Color, radius: int = 24, border_w: int
 	sb.border_color = border
 	sb.set_border_width_all(border_w)
 	sb.set_corner_radius_all(radius)
-	sb.shadow_color = Color(0.12, 0.08, 0.20, 0.24)
+	sb.shadow_color = Color(0.12, 0.08, 0.20, 0.26)
 	sb.shadow_size = 8
 	sb.shadow_offset = Vector2(0, 4)
 	sb.content_margin_left = 10
 	sb.content_margin_right = 10
-	sb.content_margin_top = 8
-	sb.content_margin_bottom = 8
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
 	return sb
 
 
-func _style_icon_button(btn: Button, bg: Color, border: Color, radius: int = 18) -> void:
-	btn.add_theme_stylebox_override(&"normal", _make_panel_style(bg, border, radius, 4))
-	btn.add_theme_stylebox_override(&"hover", _make_panel_style(bg.lightened(0.08), border, radius, 4))
-	btn.add_theme_stylebox_override(&"pressed", _make_panel_style(bg.darkened(0.10), border, radius, 4))
+func _style_icon_button(btn: Button, bg: Color, border: Color, radius: int = 18, border_w: int = 4) -> void:
+	btn.add_theme_stylebox_override(&"normal", _make_panel_style(bg, border, radius, border_w))
+	btn.add_theme_stylebox_override(&"hover", _make_panel_style(bg.lightened(0.08), border, radius, border_w))
+	btn.add_theme_stylebox_override(&"pressed", _make_panel_style(bg.darkened(0.10), border, radius, border_w))
 	btn.add_theme_stylebox_override(&"focus", StyleBoxEmpty.new())
 	if _font != null:
 		btn.add_theme_font_override(&"font", _font)
@@ -165,11 +210,11 @@ func _build_top_bar() -> void:
 	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	_top_bar.add_child(hbox)
 
-	# Coin Pill (left)
+	# Coin Pill
 	var coin_pill := PanelContainer.new()
 	coin_pill.add_theme_stylebox_override(&"panel",
 		_make_panel_style(Color(1.0, 0.90, 0.42, 1.0), Color(0.76, 0.46, 0.08, 1.0), 22, 4))
-	coin_pill.custom_minimum_size = Vector2(142, 64)
+	coin_pill.custom_minimum_size = Vector2(142, 62)
 	hbox.add_child(coin_pill)
 
 	var ch := HBoxContainer.new()
@@ -179,7 +224,7 @@ func _build_top_bar() -> void:
 
 	_coin_icon = TextureRect.new()
 	_coin_icon.texture = load("res://assets/sprites/toys/coin.png")
-	_coin_icon.custom_minimum_size = Vector2(44, 44)
+	_coin_icon.custom_minimum_size = Vector2(42, 42)
 	_coin_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_coin_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	ch.add_child(_coin_icon)
@@ -188,7 +233,7 @@ func _build_top_bar() -> void:
 	_coin_label.text = "25"
 	if _font != null:
 		_coin_label.add_theme_font_override(&"font", _font)
-	_coin_label.add_theme_font_size_override(&"font_size", 30)
+	_coin_label.add_theme_font_size_override(&"font_size", 28)
 	_coin_label.add_theme_color_override(&"font_color", Color(0.20, 0.12, 0.06))
 	ch.add_child(_coin_label)
 
@@ -197,7 +242,6 @@ func _build_top_bar() -> void:
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hbox.add_child(spacer)
 
-	# 4 Large colorful top-bar icon buttons (>= 66px touch targets!)
 	hbox.add_child(_make_hud_icon_btn("res://assets/icons/icon_outfits.png", func() -> void:
 		AudioManager.play_sfx("ui_pop", -2.0, 40)
 		_open_outfits_modal()
@@ -218,7 +262,7 @@ func _build_top_bar() -> void:
 
 func _make_hud_icon_btn(icon_path: String, cb: Callable) -> Button:
 	var btn := Button.new()
-	btn.custom_minimum_size = Vector2(68, 66)
+	btn.custom_minimum_size = Vector2(66, 62)
 	btn.icon = load(icon_path)
 	btn.expand_icon = true
 	btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -227,14 +271,136 @@ func _make_hud_icon_btn(icon_path: String, cb: Callable) -> Button:
 	return btn
 
 
+func _build_ko_bar() -> void:
+	_ko_panel = PanelContainer.new()
+	_ko_panel.add_theme_stylebox_override(&"panel",
+		_make_panel_style(Color(0.20, 0.14, 0.30, 0.90), Color(1.0, 0.80, 0.24, 1.0), 22, 3))
+	_root.add_child(_ko_panel)
+
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override(&"separation", 10)
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	_ko_panel.add_child(h)
+
+	_ko_level_lbl = Label.new()
+	_ko_level_lbl.text = "KO LV 1"
+	if _font != null:
+		_ko_level_lbl.add_theme_font_override(&"font", _font)
+	_ko_level_lbl.add_theme_font_size_override(&"font_size", 21)
+	_ko_level_lbl.add_theme_color_override(&"font_color", Color(1.0, 0.88, 0.26))
+	h.add_child(_ko_level_lbl)
+
+	_ko_bar = ProgressBar.new()
+	_ko_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ko_bar.custom_minimum_size = Vector2(180, 24)
+	_ko_bar.show_percentage = false
+	var bg_sb := StyleBoxFlat.new()
+	bg_sb.bg_color = Color(0.12, 0.08, 0.20, 0.95)
+	bg_sb.set_corner_radius_all(12)
+	var fill_sb := StyleBoxFlat.new()
+	fill_sb.bg_color = Color(1.0, 0.36, 0.24, 1.0)
+	fill_sb.border_color = Color(1.0, 0.82, 0.30, 1.0)
+	fill_sb.set_border_width_all(2)
+	fill_sb.set_corner_radius_all(12)
+	_ko_bar.add_theme_stylebox_override(&"background", bg_sb)
+	_ko_bar.add_theme_stylebox_override(&"fill", fill_sb)
+	h.add_child(_ko_bar)
+
+	_ko_next_icon = TextureRect.new()
+	_ko_next_icon.custom_minimum_size = Vector2(36, 36)
+	_ko_next_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_ko_next_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	h.add_child(_ko_next_icon)
+	_update_next_unlock_icon()
+
+
+func _update_next_unlock_icon() -> void:
+	if _ko_next_icon == null:
+		return
+	for tid in GameData.KO_UNLOCK_ORDER:
+		if not SaveManager.is_toy_unlocked(tid):
+			var info := GameData.get_toy(tid)
+			_ko_next_icon.texture = load(String(info["icon"]))
+			return
+	_ko_next_icon.texture = load("res://assets/sprites/toys/coin.png")
+
+
+func _on_ko_progress_changed(current: float, max_val: float, level: int) -> void:
+	if _ko_bar != null:
+		_ko_bar.max_value = max_val
+		_ko_bar.value = current
+	if _ko_level_lbl != null:
+		_ko_level_lbl.text = "KO LV %d" % level
+	_update_next_unlock_icon()
+
+
+func _build_grab_hand_button() -> void:
+	_grab_btn = Button.new()
+	_grab_btn.custom_minimum_size = Vector2(108, 108)
+	_grab_btn.icon = load("res://assets/icons/btn_grab_hand.png")
+	_grab_btn.expand_icon = true
+	_grab_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_grab_btn.pressed.connect(func() -> void:
+		AudioManager.play_sfx("ui_pop", -1.0, 40)
+		_selected_toy = "grab"
+		toy_selected.emit("grab")
+		_update_grab_visual()
+		_refresh_toy_buttons()
+		_show_hint("GRAB & FLING Buddy or toss him in machines!")
+	)
+	_root.add_child(_grab_btn)
+
+
+func _update_grab_visual() -> void:
+	if _grab_btn == null:
+		return
+	var active := (_selected_toy == "grab")
+	var bg := Color(0.28, 0.88, 1.0, 1.0) if active else Color(1.0, 0.96, 0.88, 0.92)
+	var border := Color(1.0, 0.45, 0.10, 1.0) if active else Color(0.24, 0.18, 0.34, 0.90)
+	_style_icon_button(_grab_btn, bg, border, 60, 6 if active else 4)
+
+
+func _build_hint_toast() -> void:
+	_hint_panel = PanelContainer.new()
+	_hint_panel.add_theme_stylebox_override(&"panel",
+		_make_panel_style(Color(0.18, 0.13, 0.28, 0.88), Color(1.0, 0.82, 0.26, 0.95), 20, 3))
+	_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint_panel.visible = false
+	_root.add_child(_hint_panel)
+
+	_hint_label = Label.new()
+	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	if _font != null:
+		_hint_label.add_theme_font_override(&"font", _font)
+	_hint_label.add_theme_font_size_override(&"font_size", 22)
+	_hint_label.add_theme_color_override(&"font_color", Color.WHITE)
+	_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint_panel.add_child(_hint_label)
+
+
+func _show_hint(msg: String) -> void:
+	if _hint_panel == null or _hint_label == null:
+		return
+	_hint_label.text = msg
+	_hint_panel.visible = true
+	_hint_panel.modulate.a = 1.0
+	if _hint_tween != null and _hint_tween.is_valid():
+		_hint_tween.kill()
+	_hint_tween = create_tween()
+	_hint_tween.tween_interval(1.9)
+	_hint_tween.tween_property(_hint_panel, "modulate:a", 0.0, 0.35)
+	_hint_tween.tween_callback(func() -> void: _hint_panel.visible = false)
+
+
 func _build_bottom_dock() -> void:
 	_bottom_dock = PanelContainer.new()
 	_bottom_dock.add_theme_stylebox_override(&"panel",
-		_make_panel_style(Color(1.0, 0.98, 0.94, 0.94), Color(0.22, 0.16, 0.28, 0.90), 28, 4))
+		_make_panel_style(Color(1.0, 0.98, 0.94, 0.95), Color(0.22, 0.16, 0.28, 0.92), 28, 4))
 	_root.add_child(_bottom_dock)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override(&"separation", 8)
+	vbox.add_theme_constant_override(&"separation", 6)
 	_bottom_dock.add_child(vbox)
 
 	# Row 1: 4 Category Tabs
@@ -246,7 +412,7 @@ func _build_bottom_dock() -> void:
 	_tab_buttons.clear()
 	for i in range(4):
 		var tb := Button.new()
-		tb.custom_minimum_size = Vector2(72, 54)
+		tb.custom_minimum_size = Vector2(76, 52)
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.icon = load(GameData.TAB_ICONS[i])
 		tb.expand_icon = true
@@ -259,7 +425,7 @@ func _build_bottom_dock() -> void:
 		tabs.add_child(tb)
 		_tab_buttons.append(tb)
 
-	# Row 2: 4 Toy Buttons for selected tab
+	# Row 2: 4 Big Toy/Gun/Machine Buttons with crisp icon + 1-word label
 	_toy_row = HBoxContainer.new()
 	_toy_row.add_theme_constant_override(&"separation", 10)
 	_toy_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -277,6 +443,11 @@ func _select_tab(tab_idx: int) -> void:
 	_refresh_toy_buttons()
 
 
+func _refresh_all_unlocks() -> void:
+	_refresh_toy_buttons()
+	_update_next_unlock_icon()
+
+
 func _refresh_toy_buttons() -> void:
 	for c in _toy_row.get_children():
 		c.queue_free()
@@ -285,40 +456,51 @@ func _refresh_toy_buttons() -> void:
 	for t in list:
 		var tid: String = t["id"]
 		var unlocked := SaveManager.is_toy_unlocked(tid)
-		var is_sel := (tid == _selected_toy) or (tid == "zerog" and _zero_g_active)
+		var is_sel := (tid == _selected_toy)
 
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(90, 96)
+		btn.custom_minimum_size = Vector2(96, 102)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		var bg := Color(0.42, 0.88, 1.0, 1.0) if is_sel else (Color(0.98, 0.98, 1.0, 1.0) if unlocked else Color(0.84, 0.82, 0.88, 0.95))
 		var border := Color(1.0, 0.45, 0.12, 1.0) if is_sel else Color(0.26, 0.20, 0.34, 0.85)
-		_style_icon_button(btn, bg, border, 20)
+		_style_icon_button(btn, bg, border, 20, 5 if is_sel else 4)
 
 		var vb := VBoxContainer.new()
 		vb.set_anchors_preset(Control.PRESET_FULL_RECT)
 		vb.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb.add_theme_constant_override(&"separation", 1)
 		vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(vb)
 
 		var ico := TextureRect.new()
 		ico.texture = load(String(t["icon"]))
-		ico.custom_minimum_size = Vector2(68, 68)
+		ico.custom_minimum_size = Vector2(68, 66)
 		ico.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		ico.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		if not unlocked:
-			ico.modulate = Color(0.65, 0.65, 0.72, 0.88)
+			ico.modulate = Color(0.62, 0.62, 0.70, 0.88)
 		vb.add_child(ico)
 
-		if not unlocked:
+		if unlocked:
+			var nlbl := Label.new()
+			nlbl.text = String(t["name"])
+			nlbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			if _font != null:
+				nlbl.add_theme_font_override(&"font", _font)
+			nlbl.add_theme_font_size_override(&"font_size", 18)
+			nlbl.add_theme_color_override(&"font_color", Color(0.18, 0.12, 0.26))
+			nlbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			vb.add_child(nlbl)
+		else:
 			var badge := HBoxContainer.new()
 			badge.alignment = BoxContainer.ALIGNMENT_CENTER
 			badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			var lico := TextureRect.new()
 			lico.texture = load("res://assets/icons/icon_lock.png")
-			lico.custom_minimum_size = Vector2(22, 22)
+			lico.custom_minimum_size = Vector2(20, 20)
 			lico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			lico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			lico.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -339,18 +521,21 @@ func _refresh_toy_buttons() -> void:
 
 
 func _on_toy_pressed(tid: String) -> void:
+	var info := GameData.get_toy(tid)
 	if not SaveManager.is_toy_unlocked(tid):
 		if SaveManager.try_unlock_toy(tid):
 			AudioManager.play_sfx("unlock", 0.0, 60)
 		else:
 			AudioManager.play_sfx("thud_soft", -4.0, 60)
+			_show_hint("Fill the KO Bar or earn %d coins to unlock!" % int(info["cost"]))
 			return
 
 	AudioManager.play_sfx("ui_pop", -2.0, 40)
-	if tid != "zerog":
-		_selected_toy = tid
+	_selected_toy = tid
 	toy_selected.emit(tid)
+	_update_grab_visual()
 	_refresh_toy_buttons()
+	_show_hint(String(info.get("hint", "")))
 
 
 func _on_coins_changed(new_coins: int) -> void:
@@ -380,7 +565,6 @@ func _process(delta: float) -> void:
 	if _fps_label != null and _fps_label.visible:
 		_fps_label.text = "%d FPS" % Engine.get_frames_per_second()
 
-	# 2-second press-and-hold Parent Gate for Unlock Everything
 	if _parent_hold_active and _parent_bar != null:
 		_parent_hold_time += delta
 		_parent_bar.value = clampf((_parent_hold_time / 2.0) * 100.0, 0.0, 100.0)
@@ -408,7 +592,7 @@ func _build_modal_shell() -> void:
 	_modal_backdrop.add_child(center)
 
 	_modal_panel = PanelContainer.new()
-	_modal_panel.custom_minimum_size = Vector2(560, 520)
+	_modal_panel.custom_minimum_size = Vector2(560, 500)
 	_modal_panel.add_theme_stylebox_override(&"panel",
 		_make_panel_style(Color(1.0, 0.98, 0.94, 0.98), Color(0.24, 0.18, 0.34, 1.0), 30, 5))
 	center.add_child(_modal_panel)
@@ -574,7 +758,7 @@ func _open_settings_modal() -> void:
 		AudioManager.play_sfx("ui_pop", -2.0, 40)
 		_open_settings_modal()
 	)
-	_add_toggle_row("Sound Effects", not SaveManager.mute_sfx, func(on: bool) -> void:
+	_add_toggle_row("Voices & SFX", not SaveManager.mute_sfx, func(on: bool) -> void:
 		SaveManager.set_mute_sfx(not on)
 		AudioManager.play_sfx("ui_pop", -2.0, 40)
 		_open_settings_modal()
@@ -587,7 +771,7 @@ func _open_settings_modal() -> void:
 
 	var reset_btn := Button.new()
 	reset_btn.text = "Reset Room & Buddy"
-	reset_btn.custom_minimum_size = Vector2(0, 64)
+	reset_btn.custom_minimum_size = Vector2(0, 62)
 	_style_icon_button(reset_btn, Color(0.38, 0.78, 1.0), Color(0.12, 0.36, 0.62), 18)
 	reset_btn.add_theme_font_size_override(&"font_size", 24)
 	reset_btn.add_theme_color_override(&"font_color", Color.WHITE)
@@ -598,14 +782,13 @@ func _open_settings_modal() -> void:
 	)
 	_modal_content.add_child(reset_btn)
 
-	# Discreet Parent Gate: Hold 2 seconds to Unlock Everything
 	var parent_box := VBoxContainer.new()
 	parent_box.add_theme_constant_override(&"separation", 6)
 	_modal_content.add_child(parent_box)
 
 	_parent_btn = Button.new()
 	_parent_btn.text = "Parents: Hold 2s to Lock Normal Mode" if SaveManager.all_unlocked else "Parents: Hold 2s to Unlock All Toys"
-	_parent_btn.custom_minimum_size = Vector2(0, 64)
+	_parent_btn.custom_minimum_size = Vector2(0, 62)
 	_style_icon_button(_parent_btn, Color(1.0, 0.80, 0.34), Color(0.68, 0.42, 0.08), 18)
 	_parent_btn.add_theme_font_size_override(&"font_size", 21)
 	_parent_btn.add_theme_color_override(&"font_color", Color(0.24, 0.14, 0.04))
@@ -646,7 +829,7 @@ func _add_toggle_row(label_text: String, is_on: bool, cb: Callable) -> void:
 
 	var btn := Button.new()
 	btn.text = "ON" if is_on else "OFF"
-	btn.custom_minimum_size = Vector2(124, 58)
+	btn.custom_minimum_size = Vector2(124, 56)
 	_style_icon_button(btn, Color(0.36, 0.84, 0.46) if is_on else Color(0.84, 0.82, 0.88),
 		Color(0.12, 0.50, 0.22) if is_on else Color(0.50, 0.48, 0.56), 18)
 	btn.add_theme_font_size_override(&"font_size", 24)

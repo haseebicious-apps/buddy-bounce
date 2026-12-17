@@ -548,6 +548,7 @@ func try_grab_at(touch_id: int, world_pos: Vector2) -> bool:
 		"rub_timer": 0.0,
 	}
 	AudioManager.play_sfx("squeak", -5.0, 90)
+	AudioManager.play_voice("grab", false, 1000)
 	if not is_frozen:
 		set_expression(ExpressionState.GRABBED, 0.5)
 	return true
@@ -593,6 +594,7 @@ func release_grab(touch_id: int) -> void:
 			if vel.length() > 950.0 and not is_frozen:
 				set_expression(ExpressionState.FLYING, 1.0)
 				AudioManager.play_sfx("boing", -4.0, 120)
+				AudioManager.play_voice("big_hurt", false, 800)
 
 
 func is_grabbing(touch_id: int) -> bool:
@@ -612,12 +614,16 @@ func apply_radial_impulse(origin: Vector2, strength: float, radius: float = 420.
 		unfreeze(true)
 	elif strength > 650.0 and not is_frozen:
 		set_expression(ExpressionState.DIZZY, 1.8)
+		AudioManager.play_voice("big_hurt" if strength > 980.0 else "hurt", false, 620)
+	elif strength > 280.0 and not is_frozen:
+		AudioManager.play_voice("hurt", false, 680)
 
 
 func apply_splash_wet(duration: float = 4.2) -> void:
 	_wet_timer = maxf(_wet_timer, duration)
 	if not is_frozen:
 		set_expression(ExpressionState.SPLASHED, 1.7)
+		AudioManager.play_voice("splat", false, 900)
 
 
 func apply_tickle_at(world_pos: Vector2) -> bool:
@@ -630,6 +636,7 @@ func apply_tickle_at(world_pos: Vector2) -> bool:
 			if not is_frozen:
 				set_expression(ExpressionState.LAUGHING, 1.5)
 			AudioManager.play_sfx("giggle", -1.5, 220)
+			AudioManager.play_voice("tickle", false, 950)
 			tickled.emit(world_pos)
 			return true
 	return false
@@ -649,6 +656,7 @@ func freeze_buddy(duration: float = 5.0) -> void:
 			mat.friction = 0.04
 			mat.bounce = 0.45
 	AudioManager.play_sfx("ice_freeze", -1.0, 120)
+	AudioManager.play_voice("freeze", true, 500)
 
 
 func unfreeze(shattered: bool) -> void:
@@ -693,6 +701,30 @@ func pop_bubble() -> void:
 	AudioManager.play_sfx("pop", 0.0, 50)
 	bubble_popped.emit(torso.global_position)
 	set_expression(ExpressionState.GRABBED, 0.9)
+
+
+func launch_from_position(pos: Vector2, vel: Vector2) -> void:
+	_grabs.clear()
+	for limb: BuddyLimb in limbs.values():
+		var rel := limb.global_position - torso.global_position
+		var clamped_rel := rel.limit_length(72.0)
+		PhysicsServer2D.body_set_state(
+			limb.get_rid(),
+			PhysicsServer2D.BODY_STATE_TRANSFORM,
+			Transform2D(randf_range(-0.6, 0.6), pos + clamped_rel)
+		)
+		limb.linear_velocity = vel + Vector2(randf_range(-110, 110), randf_range(-110, 110))
+		limb.angular_velocity = randf_range(-16.0, 16.0)
+	set_expression(ExpressionState.DIZZY, 2.2)
+
+
+func set_in_machine(in_machine: bool) -> void:
+	visible = not in_machine
+	for limb: BuddyLimb in limbs.values():
+		limb.freeze = in_machine
+		if in_machine:
+			limb.linear_velocity = Vector2.ZERO
+			limb.angular_velocity = 0.0
 
 
 func reset_to_center() -> void:
@@ -777,9 +809,11 @@ func _on_limb_impact(limb: BuddyLimb, world_pos: Vector2, speed: float, _other: 
 		if not is_frozen:
 			set_expression(ExpressionState.DIZZY, 1.75)
 		AudioManager.play_sfx("thud_heavy", -1.0, 95)
+		AudioManager.play_voice("big_hurt" if speed > 1250.0 else "hurt", false, 600)
 		heavy_impact.emit(world_pos, speed)
 	elif speed >= 420.0:
 		AudioManager.play_sfx("thud_med", -3.0, 85)
+		AudioManager.play_voice("hurt", false, 780)
 		soft_impact.emit(world_pos, speed)
 	else:
 		AudioManager.play_sfx("thud_soft", -6.0, 95)

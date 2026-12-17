@@ -1,17 +1,21 @@
 extends Node
 
-## Persistent atomic JSON save manager (user://save_data.json) with graceful fallback.
+## Persistent atomic JSON save manager (user://save_data.json) + Kick-the-Buddy KO Progress Bar.
 
 signal coins_changed(new_coins: int)
 signal unlock_changed()
 signal room_changed(room_id: String)
 signal outfit_changed(outfit_id: String)
 signal prefs_changed()
+signal ko_progress_changed(current: float, max_val: float, level: int)
+signal ko_level_up(new_level: int, unlocked_toy_id: String)
 
 const SAVE_PATH := "user://save_data.json"
 const SAVE_TMP := "user://save_data.tmp"
 
 var coins: int = 25
+var ko_level: int = 1
+var ko_progress: float = 0.0
 var unlocked_toys: Array[String] = []
 var unlocked_outfits: Array[String] = []
 var selected_room: String = "playroom"
@@ -49,6 +53,37 @@ func _init_defaults() -> void:
 			unlocked_outfits.append(String(o["id"]))
 
 
+func get_ko_max() -> float:
+	# Generous fast-paced bar so kids unlock a crazy new machine/gun every 30-45 seconds!
+	return 100.0 + float(mini(ko_level - 1, 10)) * 25.0
+
+
+func add_ko_damage(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	var max_v := get_ko_max()
+	ko_progress += amount
+	if ko_progress >= max_v:
+		ko_progress = 0.0
+		ko_level += 1
+		# Auto-unlock the next locked weapon or machine!
+		var newly_unlocked := ""
+		for tid in GameData.KO_UNLOCK_ORDER:
+			if not unlocked_toys.has(tid):
+				unlocked_toys.append(tid)
+				newly_unlocked = tid
+				break
+		coins += 25
+		coins_changed.emit(coins)
+		unlock_changed.emit()
+		ko_progress_changed.emit(ko_progress, get_ko_max(), ko_level)
+		ko_level_up.emit(ko_level, newly_unlocked)
+		_mark_dirty(true)
+	else:
+		ko_progress_changed.emit(ko_progress, max_v, ko_level)
+		_mark_dirty(false)
+
+
 func load_data() -> void:
 	if not FileAccess.file_exists(SAVE_PATH):
 		return
@@ -62,6 +97,8 @@ func load_data() -> void:
 		return
 	var d: Dictionary = parsed
 	coins = maxi(0, int(d.get("coins", 25)))
+	ko_level = maxi(1, int(d.get("ko_level", 1)))
+	ko_progress = clampf(float(d.get("ko_progress", 0.0)), 0.0, get_ko_max())
 	selected_room = String(d.get("selected_room", "playroom"))
 	selected_outfit = String(d.get("selected_outfit", "default"))
 	mute_music = bool(d.get("mute_music", false))
@@ -96,6 +133,8 @@ func _mark_dirty(immediate := false) -> void:
 func _write_atomic() -> void:
 	var payload := {
 		"coins": coins,
+		"ko_level": ko_level,
+		"ko_progress": ko_progress,
 		"unlocked_toys": unlocked_toys,
 		"unlocked_outfits": unlocked_outfits,
 		"selected_room": selected_room,
@@ -126,7 +165,7 @@ func add_coins(amount: int) -> void:
 
 
 func is_toy_unlocked(toy_id: String) -> bool:
-	if all_unlocked:
+	if toy_id == "grab" or all_unlocked:
 		return true
 	return unlocked_toys.has(toy_id)
 

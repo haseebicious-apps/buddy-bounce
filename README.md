@@ -1,19 +1,21 @@
 # Buddy Bounce
 
-A polished, zero-ad, 100% offline, kid-safe 2D physics ragdoll toy sandbox built with Godot 4 for Android phones and tablets.
+A hilarious, zero-ad, 100% offline, kid-safe 2D physics ragdoll slapstick sandbox built with Godot 4 for Android phones and tablets.
 
 ## Highlights
 
-- **100% Kid-Safe Slapstick:** Pure Pixar/Toy-Story meets Tom-and-Jerry cartoon comedy—dizzy stars, cream pies, paint splats, ice cubes, soap bubbles, rubber ducks, confetti, and giggles. Zero blood, gore, ads, IAPs, timers, or internet permissions.
-- **10-Part Articulated 2D Ragdoll Physics:** Continuous collision detection (`CCD_MODE_CAST_SHAPE`), strict non-self-colliding layer masks, `PinJoint2D` anatomical limits, soft posture recovery, multi-touch velocity-smoothed grab & fling, and dynamic viewport wall bounds for phones (`20:9`) and tablets (`16:10` / `4:3`) in portrait or landscape.
-- **Dynamic Expression & Juice Pipeline:** 7 live Buddy expressions (`IDLE` with blinking & eye tracking, `GRABBED`, `FLYING`, `DIZZY` with orbiting stars, `LAUGHING`, `FROZEN`, `SPLASHED`), custom Vulkan squash-and-stretch/frost/wet `.gdshader`, trauma camera shake, guarded micro-hitstop, persistent `SubViewport` splat decal wall, and a one-tap **Sparkle Shower** wash button.
-- **16 Interactive Sandbox Toys (4 Icon Tabs):**
-  - *Hands & Fun:* Grab & Fling Hand, Tickle Feather, Giant Spring Boxing Glove, Trampoline Pad (up to 3).
-  - *Launchers & Splats:* Paintball Blaster, Cream Pie Cannon, Water Balloon Launcher (washes paint!), Confetti Party Cannon.
-  - *Crazy Physics Toys:* Bouncy Beach Balls & Squeaky Rubber Ducks, Placeable Turbo Fan Blower, Gravity Magnet Vortex, Zero-Gravity Switch.
-  - *Elemental Magic:* Freeze Ray (shatterable sliding ice cube), Giant Soap Bubble Gun, Popcorn Bouncy Bomb, Plush Squeaky Anvil Drop.
-- **4 Swappable Room Themes & 8 Buddy Outfits:** Sunny Playroom, Space Station Lab, Backyard Park, and Candy Ice Castle (slippery ice floor!), plus 8 unlockable outfits and a discreet 2-second press-and-hold **Parents: Unlock All Toys** toggle in Settings.
-- **Zero-Latency Audio:** 27 procedural 48 kHz cartoon SFX routed through `AudioStreamRandomizer` + Master bus limiter, plus a toggleable loopable marimba/ukulele soundtrack.
+- **Laugh-Out-Loud Spoken Cartoon Reactions:** 25 pre-baked offline spoken cartoon voice lines—Buddy reacts dynamically whenever you punch, fling, blast, zap, pie, freeze, tickle, or toss him into machines (*"Ouch! Hey, that hurt!"*, *"Ow! My butt!"*, *"Oh my gosh! Why?!"*, *"WHOA! Mommy!"*, *"Hehehe! Stop, that tickles!"*, *"Wait! Not the wood chipper! Ouch!"*).
+- **Kick-the-Buddy KO Progress Bar & Unlocks:** Every hit, shot, zap, pie, rocket, and contraption launch fills the **KO Level Meter** at the top of the screen. Reaching 100% triggers a celebratory **K.O. Level-Up** fanfare, awards bonus coins, and automatically unlocks the next crazy gun or cartoon machine!
+- **Dedicated Bottom-Right Grab Hand + Landscape-Ready Toy Dock:**
+  - Large floating circular **Grab & Fling Hand** button on the bottom-right so kids can grab, dangle, slam, or drop Buddy into machines at any time.
+  - Generous 4-tab dock sized cleanly for both portrait/landscape phones and tablets, with bold 1-word labels and helpful hint toasts.
+- **16 Interactive Weapons, Splats, & Cartoon Contraptions (4 Tabs):**
+  - *Slapstick & Fun:* Spring Boxing Glove (**Punch**), **Pop Gun** (rapid-fire cork blaster), **Tickle** Feather, **Bounce** Trampoline.
+  - *Splats & Zappers:* Tap-targeted **Paint** Blaster, Cream **Pie** Cannon, **Water** Balloon (washes paint!), and Cartoon Plasma **Zapper**.
+  - *Big Guns & Boom:* Suction-Cup **Plunger** Bow, Toy Bazooka **Rocket**, Ticking Popcorn **Bomb**, and Heavy Plush **Anvil**.
+  - *Funny Machines & Magic:* Cartoon **Wood Chipper** (toss Buddy in for wild shaking, confetti spray, and rocket ejection!), **Spinner** Wash-Cycle Contraption, **Freeze** Ray, and Auto-Despawning Squeaky **Ducks** & Beach Balls (9s lifetime, max 8 — zero clutter!).
+- **4 Swappable Room Themes & 8 Buddy Outfits:** Sunny Playroom, Space Station Lab, Backyard Park, and Candy Ice Castle (slippery ice floor!), plus 8 outfits and a discreet 2-second press-and-hold **Parents: Unlock All Toys** toggle in Settings.
+- **100% Private & Offline:** Zero internet permissions, zero ads, zero IAPs, zero analytics.
 
 ---
 
@@ -24,32 +26,26 @@ A polished, zero-ad, 100% offline, kid-safe 2D physics ragdoll toy sandbox built
    ```
    https://github.com/haseebicious-apps/buddy-bounce
    ```
-3. Obtainium automatically detects the signed `BuddyBounce-*-arm64.apk` release asset from **GitHub Releases** and notifies you whenever a new version tag is published.
+3. Obtainium automatically detects the signed `BuddyBounce-*-arm64.apk` release asset from **GitHub Releases**.
 
 ---
 
 ## CI/CD Release Setup (GitHub Actions)
 
-The release workflow [`.github/workflows/release-apk.yml`](.github/workflows/release-apk.yml) pins Godot **`4.7.2-stable`** with cached Android export templates and publishes signed `arm64-v8a` APKs directly to GitHub Releases (never consuming Actions artifact storage).
+The release workflow [`.github/workflows/release-apk.yml`](.github/workflows/release-apk.yml) pins Godot **`4.7.2-stable`** with cached Android export templates and publishes signed `arm64-v8a` APKs directly to GitHub Releases.
 
 ### Required Repository / Organization Secrets
 
-Configure these 4 secrets in **Settings → Secrets and variables → Actions**:
-
 | Secret | Description |
 | :--- | :--- |
-| `KEYSTORE_BASE64` | Base64-encoded PKCS12 (`.p12`) release signing keystore (`base64 -w 0 release.p12`) |
+| `KEYSTORE_BASE64` | Base64-encoded PKCS12 (`.p12`) release signing keystore |
 | `KEYSTORE_PASSWORD` | Password for the PKCS12 keystore |
 | `KEY_ALIAS` | Alias of the signing key inside the keystore |
 | `KEY_PASSWORD` | Password for the signing key |
 
 ### Triggering a New Release
 
-Push a semantic version tag:
-
 ```bash
 git tag v1.0.0
 git push origin v1.0.0
 ```
-
-Or run **Actions → Release Android ARM64 APK → Run workflow** manually with a target version tag.

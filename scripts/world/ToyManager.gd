@@ -1,15 +1,17 @@
 class_name ToyManager
 extends Node2D
 
-## Implements all 16 interactive sandbox toys, FIFO-capped physics props (max 20),
-## placeable trampolines (max 3), turbo fans (max 2), gravity vortex, zero-G mode,
-## coin fountain with magnetic HUD pickup, particles, and comic impact popups.
+## v2.0 Toy, Gun & Contraption Sandbox Engine for Buddy Bounce:
+## - Dedicated Grab & Fling Hand mode (from floating bottom-right circular button)
+## - Exact tap-targeted guns & launchers (Paintball, Cream Pie, Water Balloon, Pop-Cork Gun,
+##   Plasma Zapper, Plunger Bow, Toy Bazooka Rocket) — NEVER hits floor at bottom center!
+## - Funny Cartoon Contraptions: Cartoon Wood Chipper & Spin-Cycle Mixer!
+## - Auto-despawning props (9s lifetime, max 8) so the screen stays crisp & never cluttered!
+## - Kick-the-Buddy KO Progress Bar damage awards + celebratory KO Level-Up fanfare!
 
-signal zero_g_toggled(enabled: bool)
-
-const MAX_PROPS := 20
+const MAX_PROPS := 8
+const PROP_LIFETIME := 9.0
 const MAX_TRAMPOLINES := 3
-const MAX_FANS := 2
 
 var buddy: BuddyRagdoll
 var decals: DecalCanvas
@@ -18,23 +20,21 @@ var play_rect: Rect2 = Rect2(0, 0, 720, 1080)
 var coin_hud_target: Vector2 = Vector2(110, 68)
 
 var active_toy_id: String = "grab"
-var zero_g_enabled: bool = false
 var room_gravity_scale: float = 1.0
 
-# Tracked active objects
+# Active tracked objects
 var _props: Array[RigidBody2D] = []
 var _trampolines: Array[Node2D] = []
-var _fans: Array[Node2D] = []
 var _bombs: Array[Dictionary] = []
+var _active_machine: Node2D = null
+var _machine_type: String = ""
+var _machine_busy: bool = false
+var _machine_cooldown: float = 0.0
 
 # Active touch interactions
 var _active_touches: Dictionary = {}   # touch_id -> {pos, tool, timer}
-var _prop_grabs: Dictionary = {}       # touch_id -> {body, local_anchor, target}
+var _prop_grabs: Dictionary = {}       # touch_id -> {body, target}
 var _feather_sprite: Sprite2D
-var _magnet_active: bool = false
-var _magnet_pos: Vector2 = Vector2.ZERO
-var _magnet_sprite: Sprite2D
-var _zerog_motes: Node2D
 var _fx_layer: Node2D
 
 # Cached assets
@@ -53,11 +53,15 @@ var _tex_duck: Texture2D
 var _tex_glove: Texture2D
 var _tex_spring: Texture2D
 var _tex_trampoline: Texture2D
-var _tex_fan: Texture2D
-var _tex_blade: Texture2D
 var _tex_bomb: Texture2D
 var _tex_anvil: Texture2D
-var _tex_bubble: Texture2D
+var _tex_cork: Texture2D
+var _tex_zap_bolt: Texture2D
+var _tex_plunger: Texture2D
+var _tex_rocket: Texture2D
+var _tex_boom: Texture2D
+var _tex_chipper: Texture2D
+var _tex_mixer: Texture2D
 
 var _next_spawn_is_duck: bool = false
 var _trampoline_combo: int = 0
@@ -80,11 +84,15 @@ func _ready() -> void:
 	_tex_glove = load("res://assets/sprites/toys/boxing_glove.png")
 	_tex_spring = load("res://assets/sprites/toys/spring_coil.png")
 	_tex_trampoline = load("res://assets/sprites/toys/trampoline.png")
-	_tex_fan = load("res://assets/sprites/toys/turbo_fan.png")
-	_tex_blade = load("res://assets/sprites/toys/fan_blade.png")
 	_tex_bomb = load("res://assets/sprites/toys/bouncy_bomb.png")
 	_tex_anvil = load("res://assets/sprites/toys/plush_anvil.png")
-	_tex_bubble = load("res://assets/sprites/toys/soap_bubble.png")
+	_tex_cork = load("res://assets/sprites/toys/cork.png")
+	_tex_zap_bolt = load("res://assets/sprites/toys/zap_bolt.png")
+	_tex_plunger = load("res://assets/sprites/toys/plunger.png")
+	_tex_rocket = load("res://assets/sprites/toys/cartoon_rocket.png")
+	_tex_boom = load("res://assets/sprites/toys/boom_cloud.png")
+	_tex_chipper = load("res://assets/sprites/toys/wood_chipper.png")
+	_tex_mixer = load("res://assets/sprites/toys/spin_mixer.png")
 
 	_fx_layer = Node2D.new()
 	_fx_layer.z_index = 40
@@ -92,31 +100,10 @@ func _ready() -> void:
 
 	_feather_sprite = Sprite2D.new()
 	_feather_sprite.texture = load("res://assets/sprites/toys/feather.png")
-	_feather_sprite.scale = Vector2(0.70, 0.70)
+	_feather_sprite.scale = Vector2(0.72, 0.72)
 	_feather_sprite.visible = false
 	_feather_sprite.z_index = 42
 	add_child(_feather_sprite)
-
-	_magnet_sprite = Sprite2D.new()
-	_magnet_sprite.texture = load("res://assets/sprites/toys/magnet_vortex.png")
-	_magnet_sprite.scale = Vector2(1.0, 1.0)
-	_magnet_sprite.visible = false
-	_magnet_sprite.z_index = 35
-	add_child(_magnet_sprite)
-
-	_zerog_motes = Node2D.new()
-	_zerog_motes.visible = false
-	_zerog_motes.z_index = 4
-	for i in range(18):
-		var m := Sprite2D.new()
-		m.texture = _tex_sparkle
-		var sc := randf_range(0.18, 0.42)
-		m.scale = Vector2(sc, sc)
-		m.modulate = Color(0.72, 0.88, 1.0, randf_range(0.35, 0.78))
-		m.position = Vector2(randf_range(40, 680), randf_range(120, 1020))
-		m.set_meta("vel", Vector2(randf_range(-18, 18), randf_range(-28, -8)))
-		_zerog_motes.add_child(m)
-	add_child(_zerog_motes)
 
 
 func setup(p_buddy: BuddyRagdoll, p_decals: DecalCanvas, p_camera: CameraJuice) -> void:
@@ -128,43 +115,21 @@ func setup(p_buddy: BuddyRagdoll, p_decals: DecalCanvas, p_camera: CameraJuice) 
 	buddy.tickled.connect(_on_buddy_tickled)
 	buddy.ice_shattered.connect(_on_buddy_ice_shattered)
 	buddy.bubble_popped.connect(_on_buddy_bubble_popped)
+	SaveManager.ko_level_up.connect(_on_ko_level_up)
 
 
 func set_active_toy(toy_id: String) -> void:
-	if toy_id == "zerog":
-		toggle_zero_g()
-		return
 	active_toy_id = toy_id
 	_feather_sprite.visible = false
-	_magnet_active = false
-	_magnet_sprite.visible = false
-
-
-func toggle_zero_g() -> void:
-	zero_g_enabled = not zero_g_enabled
-	_zerog_motes.visible = zero_g_enabled
-	_apply_gravity_everywhere()
-	AudioManager.play_sfx("boing" if zero_g_enabled else "ui_pop", -2.0, 80)
-	if buddy != null:
-		spawn_comic_popup("ZERO-G!" if zero_g_enabled else "GRAVITY!", buddy.get_center_pos() + Vector2(0, -110),
-			Color(0.55, 0.72, 1.0) if zero_g_enabled else Color(1.0, 0.82, 0.25))
-		if zero_g_enabled:
-			buddy.apply_radial_impulse(buddy.get_center_pos() + Vector2(0, 140), 220.0, 500.0)
-	zero_g_toggled.emit(zero_g_enabled)
 
 
 func set_room_gravity(g_scale: float) -> void:
 	room_gravity_scale = g_scale
-	_apply_gravity_everywhere()
-
-
-func _apply_gravity_everywhere() -> void:
 	if buddy != null:
-		buddy.set_environment_gravity(room_gravity_scale, zero_g_enabled)
-	var gs := 0.0 if zero_g_enabled else room_gravity_scale
+		buddy.set_environment_gravity(room_gravity_scale, false)
 	for p in _props:
 		if is_instance_valid(p):
-			p.gravity_scale = gs
+			p.gravity_scale = room_gravity_scale
 
 
 func clear_all_props() -> void:
@@ -176,14 +141,15 @@ func clear_all_props() -> void:
 		if is_instance_valid(t):
 			t.queue_free()
 	_trampolines.clear()
-	for f in _fans:
-		if is_instance_valid(f):
-			f.queue_free()
-	_fans.clear()
+	if is_instance_valid(_active_machine):
+		_active_machine.queue_free()
+	_active_machine = null
+	_machine_type = ""
+	_machine_busy = false
+	if buddy != null:
+		buddy.set_in_machine(false)
 	_bombs.clear()
 	_prop_grabs.clear()
-	_magnet_active = false
-	_magnet_sprite.visible = false
 
 
 # =============================================================================
@@ -192,9 +158,6 @@ func clear_all_props() -> void:
 func handle_touch_down(touch_id: int, world_pos: Vector2) -> void:
 	if buddy != null:
 		buddy.set_look_target(world_pos)
-		if buddy.is_bubbled and world_pos.distance_to(buddy.get_center_pos()) < 155.0:
-			buddy.pop_bubble()
-			return
 
 	_active_touches[touch_id] = {"pos": world_pos, "tool": active_toy_id, "timer": 0.0}
 
@@ -208,34 +171,34 @@ func handle_touch_down(touch_id: int, world_pos: Vector2) -> void:
 			buddy.apply_tickle_at(world_pos)
 		"glove":
 			_launch_spring_glove(world_pos)
+		"popgun":
+			_fire_pop_cork(world_pos)
 		"trampoline":
 			_place_trampoline(world_pos)
 		"paintball":
-			_fire_paintball(world_pos)
+			_fire_targeted_paintball(world_pos)
 		"pie":
-			_fire_cream_pie(world_pos)
+			_fire_targeted_cream_pie(world_pos)
 		"balloon":
-			_fire_water_balloon(world_pos)
-		"confetti":
-			_fire_confetti_cannon(world_pos)
-		"balls":
-			_spawn_ball_or_duck(world_pos)
-		"fan":
-			_place_turbo_fan(world_pos)
-		"magnet":
-			_magnet_active = true
-			_magnet_pos = world_pos
-			_magnet_sprite.position = world_pos
-			_magnet_sprite.visible = true
-			AudioManager.play_sfx("boing", -6.0, 150)
-		"freeze":
-			_fire_freeze_ray(world_pos)
-		"bubble":
-			_fire_bubble_gun(world_pos)
+			_fire_targeted_water_balloon(world_pos)
+		"zapper":
+			_fire_plasma_zapper(world_pos)
+		"plunger":
+			_fire_plunger_shot(world_pos)
+		"bazooka":
+			_fire_cartoon_rocket(world_pos)
 		"bomb":
 			_spawn_popcorn_bomb(world_pos)
 		"anvil":
 			_drop_plush_anvil(world_pos)
+		"chipper":
+			_spawn_machine("chipper", world_pos)
+		"mixer":
+			_spawn_machine("mixer", world_pos)
+		"freeze":
+			_fire_freeze_ray(world_pos)
+		"balls":
+			_spawn_ball_or_duck(world_pos)
 		_:
 			buddy.try_grab_at(touch_id, world_pos)
 
@@ -254,24 +217,11 @@ func handle_touch_drag(touch_id: int, world_pos: Vector2) -> void:
 		return
 
 	var tool := String(_active_touches.get(touch_id, {}).get("tool", active_toy_id))
-	match tool:
-		"feather":
-			_feather_sprite.visible = true
-			_feather_sprite.position = world_pos
-			_feather_sprite.rotation = sin(Time.get_ticks_msec() * 0.025) * 0.35
-			buddy.apply_tickle_at(world_pos)
-		"magnet":
-			_magnet_active = true
-			_magnet_pos = world_pos
-			_magnet_sprite.position = world_pos
-			_magnet_sprite.visible = true
-		"fan":
-			# Dragging while placing aims the most recently placed fan!
-			if not _fans.is_empty() and is_instance_valid(_fans[-1]):
-				var fan: Node2D = _fans[-1]
-				var dir := world_pos - fan.position
-				if dir.length() > 28.0:
-					fan.rotation = dir.angle()
+	if tool == "feather":
+		_feather_sprite.visible = true
+		_feather_sprite.position = world_pos
+		_feather_sprite.rotation = sin(Time.get_ticks_msec() * 0.025) * 0.35
+		buddy.apply_tickle_at(world_pos)
 
 
 func handle_touch_up(touch_id: int) -> void:
@@ -283,15 +233,12 @@ func handle_touch_up(touch_id: int) -> void:
 	if _prop_grabs.has(touch_id):
 		_prop_grabs.erase(touch_id)
 
-	var tool := String(info.get("tool", ""))
-	if tool == "feather":
+	if String(info.get("tool", "")) == "feather":
 		_feather_sprite.visible = false
-	elif tool == "magnet" and _magnet_active:
-		_release_magnet_fling()
 
 
 # =============================================================================
-# PHYSICS UPDATE FOR CONTINUOUS TOYS, ZONES & BOMBS
+# PHYSICS UPDATE: RAPID FIRE, MACHINES, BOMBS, PROP LIFETIME CLEANUP
 # =============================================================================
 func _physics_process(delta: float) -> void:
 	_prune_invalid_props()
@@ -301,14 +248,22 @@ func _physics_process(delta: float) -> void:
 		if _trampoline_combo_timer <= 0.0:
 			_trampoline_combo = 0
 
-	# Hold-to-fire paintball blaster!
+	if _machine_cooldown > 0.0:
+		_machine_cooldown -= delta
+
+	# Hold-to-rapid-fire for Pop Gun & Paintball Blaster!
 	for tid in _active_touches.keys():
 		var tinfo: Dictionary = _active_touches[tid]
-		if String(tinfo["tool"]) == "paintball":
+		var tool := String(tinfo["tool"])
+		if tool == "paintball" or tool == "popgun":
 			tinfo["timer"] = float(tinfo["timer"]) + delta
-			if float(tinfo["timer"]) >= 0.14:
+			var rate := 0.14 if tool == "paintball" else 0.16
+			if float(tinfo["timer"]) >= rate:
 				tinfo["timer"] = 0.0
-				_fire_paintball(Vector2(tinfo["pos"]))
+				if tool == "paintball":
+					_fire_targeted_paintball(Vector2(tinfo["pos"]))
+				else:
+					_fire_pop_cork(Vector2(tinfo["pos"]))
 
 	# Spring-dragged props
 	for tid in _prop_grabs.keys():
@@ -320,23 +275,18 @@ func _physics_process(delta: float) -> void:
 		var diff := Vector2(g["target"]) - body.global_position
 		body.apply_central_force((diff * 95.0 - body.linear_velocity * 12.0) * body.mass)
 
-	# Gravity Magnet / Black Hole swirling vortex!
-	if _magnet_active:
-		_magnet_sprite.rotation += delta * 6.5
-		var pulse := 1.0 + sin(Time.get_ticks_msec() * 0.012) * 0.12
-		_magnet_sprite.scale = Vector2(pulse, pulse)
-		_apply_vortex_pull(_magnet_pos)
+	# Funny Machine suction & trigger check (Wood Chipper / Spin Mixer)!
+	if is_instance_valid(_active_machine) and not _machine_busy and _machine_cooldown <= 0.0 and buddy != null:
+		var intake_pos := _active_machine.global_position + (Vector2(0, -64) if _machine_type == "chipper" else Vector2(0, 12))
+		var dist := buddy.get_center_pos().distance_to(intake_pos)
+		if dist < 245.0:
+			# Gentle comical pull toward the hopper/drum!
+			var dir := (intake_pos - buddy.get_center_pos()).normalized()
+			buddy.torso.apply_central_force(dir * 2600.0 * buddy.torso.mass)
+		if dist < 96.0:
+			_run_machine_sequence(_active_machine, _machine_type)
 
-	# Placeable Turbo Fans wind tunnel!
-	for fan in _fans:
-		if not is_instance_valid(fan):
-			continue
-		var blade := fan.get_node_or_null("Blade") as Sprite2D
-		if blade != null:
-			blade.rotation += delta * 18.0
-		_apply_fan_wind(fan)
-
-	# Popcorn Bouncy Bombs ticking fuse!
+	# Ticking Popcorn Bombs
 	for i in range(_bombs.size() - 1, -1, -1):
 		var b: Dictionary = _bombs[i]
 		var body: RigidBody2D = b["body"]
@@ -345,29 +295,19 @@ func _physics_process(delta: float) -> void:
 			continue
 		b["fuse"] = float(b["fuse"]) - delta
 		b["tick_acc"] = float(b["tick_acc"]) + delta
-		var tick_rate := 0.28 if float(b["fuse"]) > 0.7 else 0.13
+		var tick_rate := 0.25 if float(b["fuse"]) > 0.65 else 0.12
 		if float(b["tick_acc"]) >= tick_rate:
 			b["tick_acc"] = 0.0
-			AudioManager.play_sfx("tick", -4.0, 50)
+			AudioManager.play_sfx("tick", -4.0, 45)
 			var sp := body.get_node_or_null("Sprite") as Sprite2D
 			if sp != null:
-				sp.scale = Vector2(0.68, 0.68) if sp.scale.x < 0.62 else Vector2(0.56, 0.56)
+				sp.scale = Vector2(0.70, 0.70) if sp.scale.x < 0.62 else Vector2(0.56, 0.56)
 		if float(b["fuse"]) <= 0.0:
 			var bpos := body.global_position
 			_props.erase(body)
 			body.queue_free()
 			_bombs.remove_at(i)
 			_detonate_popcorn_bomb(bpos)
-
-	# Zero-G floating dust motes
-	if _zerog_motes.visible:
-		for child in _zerog_motes.get_children():
-			var m := child as Sprite2D
-			var vel: Vector2 = m.get_meta("vel")
-			m.position += vel * delta
-			if m.position.y < play_rect.position.y - 20.0:
-				m.position.y = play_rect.position.y + play_rect.size.y + 10.0
-				m.position.x = randf_range(play_rect.position.x + 20.0, play_rect.position.x + play_rect.size.x - 20.0)
 
 
 func _prune_invalid_props() -> void:
@@ -379,13 +319,31 @@ func _prune_invalid_props() -> void:
 			p.linear_velocity = p.linear_velocity.normalized() * 2900.0
 
 
-func _register_prop(body: RigidBody2D) -> void:
-	body.gravity_scale = 0.0 if zero_g_enabled else room_gravity_scale
+func _register_prop(body: RigidBody2D, lifetime: float = PROP_LIFETIME) -> void:
+	body.gravity_scale = room_gravity_scale
 	_props.append(body)
 	while _props.size() > MAX_PROPS:
 		var oldest: RigidBody2D = _props.pop_front()
 		if is_instance_valid(oldest):
 			oldest.queue_free()
+
+	# Auto-despawn smoothly after `lifetime` seconds so the screen NEVER gets cluttered!
+	if lifetime > 0.0:
+		var timer := Timer.new()
+		timer.one_shot = true
+		timer.wait_time = lifetime
+		timer.autostart = true
+		body.add_child(timer)
+		timer.timeout.connect(func() -> void:
+			if not is_instance_valid(body):
+				return
+			var tw := body.create_tween()
+			tw.set_parallel(true)
+			tw.tween_property(body, "scale", Vector2(0.05, 0.05), 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+			tw.tween_property(body, "modulate:a", 0.0, 0.22)
+			tw.set_parallel(false)
+			tw.tween_callback(body.queue_free)
+		)
 
 
 func _try_grab_prop(touch_id: int, world_pos: Vector2) -> bool:
@@ -406,12 +364,83 @@ func _try_grab_prop(touch_id: int, world_pos: Vector2) -> bool:
 
 
 # =============================================================================
-# INDIVIDUAL TOY IMPLEMENTATIONS (ALL 16!)
+# EXACT TAP-TARGETED PROJECTILE HELPER (ALWAYS FLIES TO EXACT TAPPED SPOT!)
+# =============================================================================
+func _spawn_targeted_flight(tex: Texture2D, target_pos: Vector2, sc: Vector2, tint: Color,
+		flight_time: float, spin_rad: float, on_arrive: Callable) -> void:
+	# Launch from nearest side/bottom edge well INSIDE play_rect -> NEVER clipped by walls!
+	var from_left := target_pos.x >= play_rect.get_center().x
+	var start_pos := Vector2(
+		play_rect.position.x + (36.0 if from_left else play_rect.size.x - 36.0),
+		clampf(target_pos.y + 120.0, play_rect.position.y + 70.0, play_rect.position.y + play_rect.size.y - 70.0)
+	)
+
+	# Brief crisp target reticle pulse at tapped spot so controls feel 100% responsive & obvious!
+	var ring := Sprite2D.new()
+	ring.texture = _tex_sparkle
+	ring.position = target_pos
+	ring.scale = Vector2(0.65, 0.65)
+	ring.modulate = Color(tint.r, tint.g, tint.b, 0.85)
+	_fx_layer.add_child(ring)
+	var rtw := ring.create_tween()
+	rtw.set_parallel(true)
+	rtw.tween_property(ring, "scale", Vector2(0.12, 0.12), flight_time)
+	rtw.tween_property(ring, "modulate:a", 0.0, flight_time)
+	rtw.set_parallel(false)
+	rtw.tween_callback(ring.queue_free)
+
+	var proj := Sprite2D.new()
+	proj.texture = tex
+	proj.position = start_pos
+	proj.scale = sc
+	proj.modulate = tint
+	proj.rotation = (target_pos - start_pos).angle()
+	proj.z_index = 36
+	_fx_layer.add_child(proj)
+
+	var tw := proj.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(proj, "position", target_pos, flight_time).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	if absf(spin_rad) > 0.01:
+		tw.tween_property(proj, "rotation", proj.rotation + spin_rad, flight_time)
+	tw.set_parallel(false)
+	tw.tween_callback(func() -> void:
+		proj.queue_free()
+		on_arrive.call(start_pos)
+	)
+
+
+func _hit_buddy_near(hit_pos: Vector2, radius: float, impulse_strength: float, ko_dmg: float,
+		push_dir: Vector2 = Vector2.ZERO) -> bool:
+	if buddy == null or not buddy.visible:
+		return false
+	var hit := false
+	for limb: BuddyLimb in buddy.limbs.values():
+		if limb.global_position.distance_to(hit_pos) <= radius:
+			hit = true
+			break
+	if not hit and buddy.get_center_pos().distance_to(hit_pos) <= radius * 1.15:
+		hit = true
+	if hit:
+		var origin := hit_pos - push_dir * 70.0 if push_dir.length_squared() > 0.01 else hit_pos
+		buddy.apply_radial_impulse(origin, impulse_strength, radius * 2.2)
+		SaveManager.add_ko_damage(ko_dmg)
+	# Also push nearby props!
+	for p in _props:
+		if is_instance_valid(p) and p.global_position.distance_to(hit_pos) < radius * 1.6:
+			var d := (p.global_position - hit_pos)
+			var dir := push_dir if (push_dir.length_squared() > 0.01) else (d.normalized() if d.length() > 1.0 else Vector2(0, -1))
+			p.apply_central_impulse(dir * impulse_strength * 0.85 * p.mass)
+	return hit
+
+
+# =============================================================================
+# TAB 1: SLAPSTICK & FUN (PUNCH, POP GUN, TICKLE, TRAMPOLINE)
 # =============================================================================
 func _launch_spring_glove(target_pos: Vector2) -> void:
 	var from_left := target_pos.x < play_rect.get_center().x
 	var start_pos := Vector2(play_rect.position.x - 40.0 if from_left else play_rect.position.x + play_rect.size.x + 40.0,
-		clampf(target_pos.y, play_rect.position.y + 90.0, play_rect.position.y + play_rect.size.y - 90.0))
+		clampf(target_pos.y, play_rect.position.y + 80.0, play_rect.position.y + play_rect.size.y - 80.0))
 
 	var root := Node2D.new()
 	root.position = start_pos
@@ -422,48 +451,55 @@ func _launch_spring_glove(target_pos: Vector2) -> void:
 	var spring := Sprite2D.new()
 	spring.texture = _tex_spring
 	spring.rotation = PI * 0.5
-	spring.centered = true
 	spring.position = Vector2(30, 0)
 	spring.scale = Vector2(0.65, 0.25)
 	root.add_child(spring)
 
 	var glove := Sprite2D.new()
 	glove.texture = _tex_glove
-	glove.scale = Vector2(0.78, 0.78)
+	glove.scale = Vector2(0.82, 0.82)
 	glove.position = Vector2(40, 0)
 	root.add_child(glove)
 
 	var dist := start_pos.distance_to(target_pos)
 	AudioManager.play_sfx("boing", -1.0, 80)
 
-	var tw := create_tween()
+	var tw := root.create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(glove, "position:x", dist, 0.13).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.tween_property(spring, "position:x", dist * 0.5, 0.13)
-	tw.tween_property(spring, "scale:y", maxf(0.4, dist / 115.0), 0.13)
+	tw.tween_property(glove, "position:x", dist, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(spring, "position:x", dist * 0.5, 0.12)
+	tw.tween_property(spring, "scale:y", maxf(0.4, dist / 115.0), 0.12)
 	tw.set_parallel(false)
 	tw.tween_callback(func() -> void:
 		var dir := (target_pos - start_pos).normalized()
-		# Push Buddy + nearby props hard!
-		if buddy != null and buddy.get_center_pos().distance_to(target_pos) < 260.0:
-			buddy.apply_radial_impulse(target_pos - dir * 70.0, 1250.0, 340.0)
-			camera.add_trauma(0.42)
+		if _hit_buddy_near(target_pos, 185.0, 1320.0, 18.0, dir):
+			camera.add_trauma(0.45)
 			camera.trigger_hitstop(0.032)
-			AudioManager.play_sfx("thud_heavy", 0.0, 60)
-			spawn_comic_popup("POW!", target_pos, Color(1.0, 0.34, 0.24))
-			spawn_star_burst(target_pos, 9)
+			AudioManager.play_sfx("thud_heavy", 0.5, 60)
+			spawn_comic_popup("POW!", target_pos, Color(1.0, 0.32, 0.22))
+			spawn_star_burst(target_pos, 10)
 			spawn_coin_fountain(target_pos, 4)
-		for p in _props:
-			if is_instance_valid(p) and p.global_position.distance_to(target_pos) < 220.0:
-				p.apply_central_impulse(dir * 1100.0 * p.mass)
 	)
 	tw.tween_interval(0.10)
 	tw.set_parallel(true)
-	tw.tween_property(glove, "position:x", 20.0, 0.18).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.tween_property(spring, "position:x", 10.0, 0.18)
-	tw.tween_property(spring, "scale:y", 0.15, 0.18)
+	tw.tween_property(glove, "position:x", 20.0, 0.17).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(spring, "position:x", 10.0, 0.17)
+	tw.tween_property(spring, "scale:y", 0.15, 0.17)
 	tw.set_parallel(false)
 	tw.tween_callback(root.queue_free)
+
+
+func _fire_pop_cork(target_pos: Vector2) -> void:
+	AudioManager.play_sfx("pop_gun", 0.0, 50)
+	_spawn_targeted_flight(_tex_cork, target_pos, Vector2(0.68, 0.68), Color.WHITE, 0.11, 8.0, func(start_pos: Vector2) -> void:
+		var dir := (target_pos - start_pos).normalized()
+		spawn_star_burst(target_pos, 5)
+		if _hit_buddy_near(target_pos, 150.0, 820.0, 11.0, dir):
+			camera.add_trauma(0.24)
+			AudioManager.play_sfx("thud_med", -1.0, 55)
+			spawn_comic_popup("POP!", target_pos, Color(1.0, 0.84, 0.24))
+			spawn_coin_fountain(target_pos, 2)
+	)
 
 
 func _place_trampoline(world_pos: Vector2) -> void:
@@ -472,7 +508,6 @@ func _place_trampoline(world_pos: Vector2) -> void:
 		clampf(world_pos.x, play_rect.position.x + 88.0, play_rect.position.x + play_rect.size.x - 88.0),
 		clampf(world_pos.y, play_rect.position.y + 110.0, play_rect.position.y + play_rect.size.y - 36.0)
 	)
-	# Subtle playful angle toward center of room so bounces chain!
 	var center_x := play_rect.get_center().x
 	pad.rotation = clampf((center_x - pad.position.x) * -0.0012, -0.34, 0.34)
 	pad.collision_layer = GameData.LAYER_TOYS
@@ -496,7 +531,6 @@ func _place_trampoline(world_pos: Vector2) -> void:
 	sp.scale = Vector2(0.74, 0.74)
 	pad.add_child(sp)
 
-	# Area2D bounce booster zone (Layer 4: Zones!)
 	var zone := Area2D.new()
 	zone.collision_layer = GameData.LAYER_ZONES
 	zone.collision_mask = GameData.LAYER_RAGDOLL | GameData.LAYER_TOYS
@@ -521,11 +555,13 @@ func _place_trampoline(world_pos: Vector2) -> void:
 			if buddy != null and buddy.torso != limb:
 				buddy.torso.linear_velocity = up_dir * 1120.0 + Vector2(randf_range(-140, 140), 0)
 			AudioManager.play_sfx("boing", -1.0, 90)
+			AudioManager.play_voice("big_hurt", false, 1000)
+			SaveManager.add_ko_damage(8.0)
 			_trampoline_combo += 1
 			_trampoline_combo_timer = 2.6
 			spawn_comic_popup("BOING!" if _trampoline_combo < 3 else "BOING x%d!" % _trampoline_combo,
 				pad.global_position + Vector2(0, -48), Color(0.24, 0.84, 1.0))
-			spawn_coin_fountain(pad.global_position + Vector2(0, -24), mini(2 + _trampoline_combo, 6))
+			spawn_coin_fountain(pad.global_position + Vector2(0, -24), mini(2 + _trampoline_combo, 5))
 		elif body is RigidBody2D:
 			(body as RigidBody2D).linear_velocity = up_dir * 1180.0
 			AudioManager.play_sfx("boing", -4.0, 90)
@@ -543,328 +579,143 @@ func _place_trampoline(world_pos: Vector2) -> void:
 
 	AudioManager.play_sfx("ui_pop", -1.0, 50)
 	sp.scale = Vector2(0.1, 0.1)
-	create_tween().tween_property(sp, "scale", Vector2(0.74, 0.74), 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	pad.create_tween().tween_property(sp, "scale", Vector2(0.74, 0.74), 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
-func _launch_origin_for(target_pos: Vector2) -> Vector2:
-	# Launch from bottom center of playfield for natural slingshot feel
-	return Vector2(play_rect.get_center().x + randf_range(-60, 60), play_rect.position.y + play_rect.size.y - 30.0)
-
-
-func _fire_paintball(target_pos: Vector2) -> void:
-	var origin := _launch_origin_for(target_pos)
+# =============================================================================
+# TAB 2: SPLATS & ZAPPERS (EXACT TAP-TARGETED PAINTBALL, PIE, WATER, ZAPPER!)
+# =============================================================================
+func _fire_targeted_paintball(target_pos: Vector2) -> void:
 	var color: Color = GameData.PAINT_COLORS[randi() % GameData.PAINT_COLORS.size()]
-	var proj := _make_projectile(origin, target_pos, 1450.0, 18.0, 0.5, _tex_paintball, Vector2(0.45, 0.45), color)
-	AudioManager.play_sfx("pop", -4.0, 45)
-	proj.body_entered.connect(func(other: Node) -> void:
-		if not is_instance_valid(proj):
-			return
-		var pos := proj.global_position
-		decals.add_paint_splat(pos, color, 1.0)
-		AudioManager.play_sfx("splat_paint", -2.0, 45)
-		spawn_droplet_burst(pos, color, 8)
-		if other is BuddyLimb:
+	AudioManager.play_sfx("pop", -3.0, 45)
+	_spawn_targeted_flight(_tex_paintball, target_pos, Vector2(0.48, 0.48), color, 0.13, 6.0, func(start_pos: Vector2) -> void:
+		decals.add_paint_splat(target_pos, color, 1.05)
+		AudioManager.play_sfx("splat_paint", -1.0, 45)
+		spawn_droplet_burst(target_pos, color, 10)
+		var dir := (target_pos - start_pos).normalized()
+		if _hit_buddy_near(target_pos, 145.0, 540.0, 9.0, dir):
 			buddy.apply_splash_wet(3.2)
-			spawn_comic_popup("SPLAT!", pos, color)
-			spawn_coin_fountain(pos, 2)
-		proj.queue_free()
-	, CONNECT_ONE_SHOT)
+			spawn_comic_popup("SPLAT!", target_pos, color)
+			spawn_coin_fountain(target_pos, 2)
+	)
 
 
-func _fire_cream_pie(target_pos: Vector2) -> void:
-	var origin := _launch_origin_for(target_pos)
-	var proj := _make_projectile(origin, target_pos, 1240.0, 34.0, 1.4, _tex_pie, Vector2(0.68, 0.68), Color.WHITE)
-	proj.angular_velocity = randf_range(-12.0, 12.0)
-	AudioManager.play_sfx("boing", -6.0, 60)
-	proj.body_entered.connect(func(other: Node) -> void:
-		if not is_instance_valid(proj):
-			return
-		var pos := proj.global_position
-		decals.add_cream_splat(pos)
-		AudioManager.play_sfx("splat_pie", 0.0, 50)
-		spawn_droplet_burst(pos, Color(1.0, 0.98, 0.92), 14)
-		if other is BuddyLimb:
-			buddy.apply_radial_impulse(pos, 520.0, 260.0)
+func _fire_targeted_cream_pie(target_pos: Vector2) -> void:
+	AudioManager.play_sfx("boing", -4.0, 55)
+	_spawn_targeted_flight(_tex_pie, target_pos, Vector2(0.72, 0.72), Color.WHITE, 0.18, 9.5, func(start_pos: Vector2) -> void:
+		decals.add_cream_splat(target_pos)
+		AudioManager.play_sfx("splat_pie", 0.5, 50)
+		spawn_droplet_burst(target_pos, Color(1.0, 0.98, 0.92), 16)
+		var dir := (target_pos - start_pos).normalized()
+		if _hit_buddy_near(target_pos, 165.0, 720.0, 14.0, dir):
 			buddy.apply_splash_wet(4.2)
-			camera.add_trauma(0.26)
-			spawn_comic_popup("SPLAT!", pos, Color(1.0, 0.94, 0.82))
-			spawn_coin_fountain(pos, 3)
-		proj.queue_free()
-	, CONNECT_ONE_SHOT)
+			camera.add_trauma(0.28)
+			spawn_comic_popup("SPLAT!", target_pos, Color(1.0, 0.95, 0.82))
+			spawn_coin_fountain(target_pos, 3)
+	)
 
 
-func _fire_water_balloon(target_pos: Vector2) -> void:
-	var origin := _launch_origin_for(target_pos)
-	var proj := _make_projectile(origin, target_pos, 1320.0, 26.0, 1.1, _tex_balloon, Vector2(0.58, 0.58), Color.WHITE)
-	AudioManager.play_sfx("pop", -3.0, 60)
-	proj.body_entered.connect(func(other: Node) -> void:
-		if not is_instance_valid(proj):
-			return
-		var pos := proj.global_position
-		# Washes paint off nearby wall area!
-		decals.wash_area(pos, 155.0)
-		AudioManager.play_sfx("splash", 0.0, 55)
-		spawn_droplet_burst(pos, Color(0.32, 0.84, 1.0), 16)
-		if other is BuddyLimb:
-			buddy.apply_radial_impulse(pos, 460.0, 250.0)
+func _fire_targeted_water_balloon(target_pos: Vector2) -> void:
+	AudioManager.play_sfx("pop", -2.0, 55)
+	_spawn_targeted_flight(_tex_balloon, target_pos, Vector2(0.62, 0.62), Color.WHITE, 0.16, 4.0, func(start_pos: Vector2) -> void:
+		decals.wash_area(target_pos, 175.0)
+		AudioManager.play_sfx("splash", 0.5, 50)
+		spawn_droplet_burst(target_pos, Color(0.32, 0.84, 1.0), 18)
+		var dir := (target_pos - start_pos).normalized()
+		if _hit_buddy_near(target_pos, 165.0, 620.0, 11.0, dir):
 			buddy.apply_splash_wet(4.8)
-			spawn_comic_popup("SPLASH!", pos, Color(0.28, 0.85, 1.0))
-			spawn_coin_fountain(pos, 3)
-		proj.queue_free()
-	, CONNECT_ONE_SHOT)
-
-
-func _make_projectile(origin: Vector2, target_pos: Vector2, speed: float, radius: float,
-		proj_mass: float, tex: Texture2D, sc: Vector2, tint: Color) -> RigidBody2D:
-	var body := RigidBody2D.new()
-	body.position = origin
-	body.mass = proj_mass
-	body.continuous_cd = RigidBody2D.CCD_MODE_CAST_SHAPE
-	body.contact_monitor = true
-	body.max_contacts_reported = 3
-	body.collision_layer = GameData.LAYER_TOYS
-	body.collision_mask = GameData.LAYER_WALLS | GameData.LAYER_RAGDOLL | GameData.LAYER_TOYS | GameData.LAYER_ZONES
-	body.z_index = 26
-
-	var col := CollisionShape2D.new()
-	var sh := CircleShape2D.new()
-	sh.radius = radius
-	col.shape = sh
-	body.add_child(col)
-
-	var sp := Sprite2D.new()
-	sp.texture = tex
-	sp.scale = sc
-	sp.modulate = tint
-	body.add_child(sp)
-
-	var dir := (target_pos - origin).normalized()
-	if dir.length_squared() < 0.01:
-		dir = Vector2(0, -1)
-	body.linear_velocity = dir * speed
-	add_child(body)
-
-	# Auto-cleanup via child Timer so freeing body on impact frees Timer cleanly (zero lambda leaks!)
-	var life_timer := Timer.new()
-	life_timer.one_shot = true
-	life_timer.wait_time = 2.8
-	life_timer.autostart = true
-	body.add_child(life_timer)
-	life_timer.timeout.connect(body.queue_free)
-	return body
-
-
-func _fire_confetti_cannon(world_pos: Vector2) -> void:
-	AudioManager.play_sfx("bomb_pop", -1.5, 80)
-	AudioManager.play_sfx("giggle", -3.0, 180)
-	camera.add_trauma(0.45)
-	camera.trigger_hitstop(0.030)
-	if buddy != null:
-		buddy.apply_radial_impulse(world_pos, 1120.0, 460.0)
-	for p in _props:
-		if is_instance_valid(p):
-			var d := p.global_position - world_pos
-			if d.length() < 460.0:
-				p.apply_central_impulse(d.normalized() * 980.0 * p.mass)
-	spawn_comic_popup("PARTY!", world_pos, Color(1.0, 0.82, 0.18))
-	spawn_confetti_burst(world_pos, 42)
-	spawn_coin_fountain(world_pos, 5)
-
-
-func _spawn_ball_or_duck(world_pos: Vector2) -> void:
-	var is_duck := _next_spawn_is_duck
-	_next_spawn_is_duck = not _next_spawn_is_duck
-
-	var body := RigidBody2D.new()
-	body.position = Vector2(
-		clampf(world_pos.x, play_rect.position.x + 56.0, play_rect.position.x + play_rect.size.x - 56.0),
-		clampf(world_pos.y, play_rect.position.y + 56.0, play_rect.position.y + play_rect.size.y - 56.0)
-	)
-	body.mass = 0.85 if is_duck else 1.25
-	body.continuous_cd = RigidBody2D.CCD_MODE_CAST_SHAPE
-	body.contact_monitor = true
-	body.max_contacts_reported = 3
-	body.collision_layer = GameData.LAYER_TOYS
-	body.collision_mask = GameData.LAYER_WALLS | GameData.LAYER_RAGDOLL | GameData.LAYER_TOYS | GameData.LAYER_ZONES
-	body.z_index = 18
-
-	var mat := PhysicsMaterial.new()
-	mat.bounce = 0.72 if is_duck else 0.90
-	mat.friction = 0.35 if is_duck else 0.20
-	body.physics_material_override = mat
-
-	var col := CollisionShape2D.new()
-	var sh := CircleShape2D.new()
-	sh.radius = 36.0 if is_duck else 50.0
-	col.shape = sh
-	body.add_child(col)
-
-	var sp := Sprite2D.new()
-	sp.texture = _tex_duck if is_duck else _tex_beach_ball
-	sp.scale = Vector2(0.56, 0.56) if is_duck else Vector2(0.62, 0.62)
-	body.add_child(sp)
-
-	body.linear_velocity = Vector2(randf_range(-240, 240), randf_range(-280, -80))
-	body.angular_velocity = randf_range(-6.0, 6.0)
-
-	body.body_entered.connect(func(_other: Node) -> void:
-		if body.linear_velocity.length() > 180.0:
-			AudioManager.play_sfx("squeak" if is_duck else "boing", -5.0, 110)
+			spawn_comic_popup("SPLASH!", target_pos, Color(0.28, 0.85, 1.0))
+			spawn_coin_fountain(target_pos, 3)
 	)
 
-	add_child(body)
-	_register_prop(body)
-	AudioManager.play_sfx("squeak" if is_duck else "pop", -2.0, 50)
 
-
-func _place_turbo_fan(world_pos: Vector2) -> void:
-	var fan := Node2D.new()
-	fan.position = Vector2(
-		clampf(world_pos.x, play_rect.position.x + 68.0, play_rect.position.x + play_rect.size.x - 68.0),
-		clampf(world_pos.y, play_rect.position.y + 84.0, play_rect.position.y + play_rect.size.y - 64.0)
+func _fire_plasma_zapper(target_pos: Vector2) -> void:
+	var from_left := target_pos.x >= play_rect.get_center().x
+	var origin := Vector2(
+		play_rect.position.x + (32.0 if from_left else play_rect.size.x - 32.0),
+		clampf(target_pos.y + 80.0, play_rect.position.y + 80.0, play_rect.position.y + play_rect.size.y - 80.0)
 	)
-	# Aim initially toward Buddy!
-	if buddy != null:
-		fan.rotation = (buddy.get_center_pos() - fan.position).angle()
-	fan.z_index = 16
+	# Zig-zag cartoon lightning beam straight to tap!
+	var beam := Line2D.new()
+	beam.width = 14.0
+	beam.default_color = Color(1.0, 0.94, 0.24, 1.0)
+	beam.z_index = 39
+	for i in range(7):
+		var t := float(i) / 6.0
+		var pt := origin.lerp(target_pos, t)
+		if i > 0 and i < 6:
+			pt += Vector2(randf_range(-24, 24), randf_range(-24, 24))
+		beam.add_point(pt)
+	_fx_layer.add_child(beam)
+	var btw := beam.create_tween()
+	btw.tween_property(beam, "modulate:a", 0.0, 0.24)
+	btw.tween_callback(beam.queue_free)
 
-	var housing := Sprite2D.new()
-	housing.texture = _tex_fan
-	housing.scale = Vector2(0.56, 0.56)
-	fan.add_child(housing)
+	var bolt := Sprite2D.new()
+	bolt.texture = _tex_zap_bolt
+	bolt.position = target_pos
+	bolt.scale = Vector2(0.82, 0.82)
+	_fx_layer.add_child(bolt)
+	var ztw := bolt.create_tween()
+	ztw.tween_property(bolt, "scale", Vector2(1.25, 1.25), 0.14)
+	ztw.tween_property(bolt, "modulate:a", 0.0, 0.16)
+	ztw.tween_callback(bolt.queue_free)
 
-	var blade := Sprite2D.new()
-	blade.name = "Blade"
-	blade.texture = _tex_blade
-	blade.scale = Vector2(0.46, 0.46)
-	blade.position = Vector2(-10, 0)
-	fan.add_child(blade)
-
-	# Animated wind stream lines
-	for k in range(3):
-		var streak := Sprite2D.new()
-		streak.texture = _tex_sparkle
-		streak.scale = Vector2(0.95, 0.16)
-		streak.modulate = Color(0.84, 0.96, 1.0, 0.55)
-		streak.position = Vector2(95 + k * 90, (k - 1) * 26)
-		fan.add_child(streak)
-
-	add_child(fan)
-	_fans.append(fan)
-	while _fans.size() > MAX_FANS:
-		var old: Node2D = _fans.pop_front()
-		if is_instance_valid(old):
-			old.queue_free()
-	AudioManager.play_sfx("ui_pop", -1.0, 60)
-
-
-func _apply_fan_wind(fan: Node2D) -> void:
-	var fwd := Vector2(1, 0).rotated(fan.rotation)
-	var right := Vector2(-fwd.y, fwd.x)
-	var wind_range := 520.0
-	var wind_half_w := 120.0
-
-	if buddy != null:
-		for limb: BuddyLimb in buddy.limbs.values():
-			var rel := limb.global_position - fan.position
-			var along := rel.dot(fwd)
-			var across := absf(rel.dot(right))
-			if along > 20.0 and along < wind_range and across < wind_half_w:
-				var falloff := 1.0 - (along / wind_range) * 0.55
-				limb.apply_central_force(fwd * 2600.0 * falloff * limb.mass)
-
-	for p in _props:
-		if not is_instance_valid(p):
-			continue
-		var rel := p.global_position - fan.position
-		var along := rel.dot(fwd)
-		var across := absf(rel.dot(right))
-		if along > 20.0 and along < wind_range and across < wind_half_w:
-			var falloff := 1.0 - (along / wind_range) * 0.55
-			p.apply_central_force(fwd * 2900.0 * falloff * p.mass)
+	AudioManager.play_sfx("zap_electric", 0.5, 65)
+	spawn_star_burst(target_pos, 9)
+	if _hit_buddy_near(target_pos, 185.0, 880.0, 16.0):
+		camera.add_trauma(0.38)
+		camera.trigger_hitstop(0.030)
+		AudioManager.play_voice("zap", true, 520)
+		spawn_comic_popup("BZZZT!", target_pos + Vector2(0, -40), Color(1.0, 0.94, 0.22))
+		spawn_coin_fountain(target_pos, 4)
 
 
-func _apply_vortex_pull(center: Vector2) -> void:
-	var pull_radius := 640.0
-	if buddy != null:
-		for limb: BuddyLimb in buddy.limbs.values():
-			var to_c := center - limb.global_position
-			var dist := maxf(28.0, to_c.length())
-			if dist < pull_radius:
-				var dir := to_c / dist
-				var tangent := Vector2(-dir.y, dir.x)
-				var force := (dir * 2800.0 + tangent * 1550.0) * limb.mass
-				limb.apply_central_force(force)
-	for p in _props:
-		if not is_instance_valid(p):
-			continue
-		var to_c := center - p.global_position
-		var dist := maxf(28.0, to_c.length())
-		if dist < pull_radius:
-			var dir := to_c / dist
-			var tangent := Vector2(-dir.y, dir.x)
-			p.apply_central_force((dir * 3100.0 + tangent * 1750.0) * p.mass)
+# =============================================================================
+# TAB 3: BIG GUNS & BOOM (PLUNGER BOW, TOY BAZOOKA ROCKET, POPCORN BOMB, ANVIL)
+# =============================================================================
+func _fire_plunger_shot(target_pos: Vector2) -> void:
+	AudioManager.play_sfx("boing", -2.0, 60)
+	_spawn_targeted_flight(_tex_plunger, target_pos, Vector2(0.75, 0.75), Color.WHITE, 0.14, 0.0, func(start_pos: Vector2) -> void:
+		AudioManager.play_sfx("plunger_thwock", 1.0, 50)
+		var dir := (target_pos - start_pos).normalized()
+		spawn_star_burst(target_pos, 8)
+		if _hit_buddy_near(target_pos, 175.0, 1250.0, 18.0, dir):
+			camera.add_trauma(0.42)
+			camera.trigger_hitstop(0.032)
+			spawn_comic_popup("THWOCK!", target_pos, Color(1.0, 0.42, 0.48))
+			spawn_coin_fountain(target_pos, 4)
+	)
 
 
-func _release_magnet_fling() -> void:
-	_magnet_active = false
-	_magnet_sprite.visible = false
-	AudioManager.play_sfx("boing", 0.0, 70)
-	camera.add_trauma(0.32)
-	if buddy != null:
-		buddy.apply_radial_impulse(_magnet_pos, 1080.0, 620.0)
-	for p in _props:
-		if is_instance_valid(p):
-			var diff := p.global_position - _magnet_pos
-			if diff.length() < 620.0:
-				p.apply_central_impulse(diff.normalized() * 1150.0 * p.mass)
-	spawn_comic_popup("WHOOSH!", _magnet_pos, Color(0.72, 0.48, 1.0))
-	spawn_star_burst(_magnet_pos, 10)
-	spawn_coin_fountain(_magnet_pos, 4)
+func _fire_cartoon_rocket(target_pos: Vector2) -> void:
+	AudioManager.play_sfx("rocket_whoosh", 0.5, 80)
+	_spawn_targeted_flight(_tex_rocket, target_pos, Vector2(0.84, 0.84), Color.WHITE, 0.24, 0.0, func(_start_pos: Vector2) -> void:
+		AudioManager.play_sfx("rocket_boom", 1.5, 60)
+		camera.add_trauma(0.78)
+		camera.trigger_hitstop(0.040)
 
+		# Giant Cartoon Boom Cloud popup!
+		var boom := Sprite2D.new()
+		boom.texture = _tex_boom
+		boom.position = target_pos
+		boom.scale = Vector2(0.25, 0.25)
+		boom.z_index = 38
+		_fx_layer.add_child(boom)
+		var tw := boom.create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(boom, "scale", Vector2(1.45, 1.45), 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(boom, "modulate:a", 0.0, 0.34).set_delay(0.18)
+		tw.set_parallel(false)
+		tw.tween_callback(boom.queue_free)
 
-func _fire_freeze_ray(world_pos: Vector2) -> void:
-	var origin := _launch_origin_for(world_pos)
-	var line := Line2D.new()
-	line.width = 18.0
-	line.default_color = Color(0.56, 0.94, 1.0, 0.92)
-	line.add_point(origin)
-	line.add_point(world_pos)
-	line.z_index = 38
-	_fx_layer.add_child(line)
-	var tw := create_tween()
-	tw.tween_property(line, "modulate:a", 0.0, 0.28)
-	tw.tween_callback(line.queue_free)
-
-	spawn_droplet_burst(world_pos, Color(0.68, 0.95, 1.0), 12)
-	if buddy != null and world_pos.distance_to(buddy.get_center_pos()) < 260.0:
-		buddy.freeze_buddy(5.0)
-		spawn_comic_popup("BRRR!", buddy.get_center_pos() + Vector2(0, -100), Color(0.54, 0.92, 1.0))
-		spawn_coin_fountain(buddy.get_center_pos(), 3)
-	else:
-		AudioManager.play_sfx("ice_freeze", -3.0, 90)
-
-
-func _fire_bubble_gun(world_pos: Vector2) -> void:
-	if buddy != null and world_pos.distance_to(buddy.get_center_pos()) < 260.0:
-		buddy.trap_in_bubble(7.5)
-		spawn_comic_popup("FLOAT!", buddy.get_center_pos() + Vector2(0, -110), Color(0.62, 0.94, 1.0))
-		return
-	# Otherwise float a pretty ambient soap bubble upward that pops on tap
-	var b := Sprite2D.new()
-	b.texture = _tex_bubble
-	b.position = world_pos
-	var sc := randf_range(0.24, 0.42)
-	b.scale = Vector2(0.05, 0.05)
-	_fx_layer.add_child(b)
-	AudioManager.play_sfx("pop", -4.0, 50)
-	var tw := create_tween()
-	tw.tween_property(b, "scale", Vector2(sc, sc), 0.18).set_trans(Tween.TRANS_BACK)
-	tw.set_parallel(true)
-	tw.tween_property(b, "position", world_pos + Vector2(randf_range(-80, 80), -420.0), 2.2)
-	tw.tween_property(b, "modulate:a", 0.0, 0.4).set_delay(1.8)
-	tw.set_parallel(false)
-	tw.tween_callback(b.queue_free)
+		if _hit_buddy_near(target_pos, 290.0, 1750.0, 28.0):
+			AudioManager.play_voice("big_hurt", true, 450)
+			spawn_coin_fountain(target_pos, 6)
+		spawn_comic_popup("KABOOM!", target_pos + Vector2(0, -45), Color(1.0, 0.45, 0.14))
+		spawn_star_burst(target_pos, 14)
+		spawn_confetti_burst(target_pos, 18)
+	)
 
 
 func _spawn_popcorn_bomb(world_pos: Vector2) -> void:
@@ -897,26 +748,20 @@ func _spawn_popcorn_bomb(world_pos: Vector2) -> void:
 	body.add_child(sp)
 
 	add_child(body)
-	_register_prop(body)
-	_bombs.append({"body": body, "fuse": 2.0, "tick_acc": 0.0})
+	_register_prop(body, 0.0) # Detonates itself at 1.6s!
+	_bombs.append({"body": body, "fuse": 1.6, "tick_acc": 0.0})
 	AudioManager.play_sfx("tick", -2.0, 50)
 
 
 func _detonate_popcorn_bomb(pos: Vector2) -> void:
-	AudioManager.play_sfx("bomb_pop", 1.0, 50)
-	camera.add_trauma(0.70)
+	AudioManager.play_sfx("bomb_pop", 1.2, 50)
+	camera.add_trauma(0.72)
 	camera.trigger_hitstop(0.038)
-	if buddy != null:
-		buddy.apply_radial_impulse(pos, 1550.0, 540.0)
-	for p in _props:
-		if is_instance_valid(p):
-			var d := p.global_position - pos
-			if d.length() < 540.0:
-				p.apply_central_impulse(d.normalized() * 1350.0 * p.mass)
-
-	spawn_comic_popup("POP!", pos, Color(1.0, 0.78, 0.16))
+	if _hit_buddy_near(pos, 320.0, 1650.0, 26.0):
+		AudioManager.play_voice("big_hurt", true, 480)
+		spawn_coin_fountain(pos, 6)
+	spawn_comic_popup("KABOOM!", pos, Color(1.0, 0.78, 0.16))
 	spawn_popcorn_burst(pos, 22)
-	spawn_coin_fountain(pos, 6)
 
 
 func _drop_plush_anvil(world_pos: Vector2) -> void:
@@ -944,11 +789,11 @@ func _drop_plush_anvil(world_pos: Vector2) -> void:
 
 	var sp := Sprite2D.new()
 	sp.texture = _tex_anvil
-	sp.scale = Vector2(0.68, 0.68)
+	sp.scale = Vector2(0.70, 0.70)
 	body.add_child(sp)
 
-	body.linear_velocity = Vector2(0, 420.0)
-	AudioManager.play_sfx("whistle", -1.5, 120)
+	body.linear_velocity = Vector2(0, 520.0)
+	AudioManager.play_sfx("whistle", -1.0, 120)
 
 	var bonked := [false]
 	body.body_entered.connect(func(other: Node) -> void:
@@ -956,51 +801,233 @@ func _drop_plush_anvil(world_pos: Vector2) -> void:
 			return
 		bonked[0] = true
 		var p := body.global_position
-		AudioManager.play_sfx("thud_heavy", 1.0, 60)
+		AudioManager.play_sfx("thud_heavy", 1.2, 60)
 		AudioManager.play_sfx("squeak", -3.0, 60)
-		camera.add_trauma(0.62)
+		camera.add_trauma(0.66)
 		camera.trigger_hitstop(0.036)
 		spawn_comic_popup("BONK!", p + Vector2(0, -48), Color(1.0, 0.84, 0.22))
-		spawn_star_burst(p, 10)
-		if other is BuddyLimb:
-			buddy.apply_radial_impulse(p, 980.0, 320.0)
+		spawn_star_burst(p, 12)
+		if other is BuddyLimb or (buddy != null and buddy.get_center_pos().distance_to(p) < 190.0):
+			buddy.apply_radial_impulse(p, 1080.0, 320.0)
+			AudioManager.play_voice("big_hurt", true, 500)
+			SaveManager.add_ko_damage(24.0)
 			spawn_coin_fountain(p, 5)
 	)
 
 	add_child(body)
-	_register_prop(body)
+	_register_prop(body, 5.0) # Auto-vanishes cleanly after 5s!
 
 
 # =============================================================================
-# JUICE: PARTICLES, COMIC POPUPS & MAGNETIC COIN FOUNTAIN
+# TAB 4: FUNNY CARTOON MACHINES (WOOD CHIPPER, SPIN MIXER) + FREEZE + DUCKS
 # =============================================================================
+func _spawn_machine(mtype: String, world_pos: Vector2) -> void:
+	if is_instance_valid(_active_machine):
+		_active_machine.queue_free()
+	_machine_busy = false
+	_machine_type = mtype
+
+	var m := Node2D.new()
+	m.position = Vector2(
+		clampf(world_pos.x, play_rect.position.x + 125.0, play_rect.position.x + play_rect.size.x - 125.0),
+		play_rect.position.y + play_rect.size.y - 102.0
+	)
+	m.z_index = 28
+
+	var sp := Sprite2D.new()
+	sp.name = "Sprite"
+	sp.texture = _tex_chipper if mtype == "chipper" else _tex_mixer
+	sp.scale = Vector2(0.88, 0.88)
+	m.add_child(sp)
+
+	add_child(m)
+	_active_machine = m
+	AudioManager.play_sfx("ui_pop", 0.0, 50)
+	sp.scale = Vector2(0.15, 0.15)
+	m.create_tween().tween_property(sp, "scale", Vector2(0.88, 0.88), 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+	# If spawned right on top of Buddy, pull him in right away for instant laughs!
+	if buddy != null and buddy.get_center_pos().distance_to(m.position) < 220.0:
+		_run_machine_sequence(m, mtype)
+
+
+func _run_machine_sequence(machine: Node2D, mtype: String) -> void:
+	if _machine_busy or buddy == null:
+		return
+	_machine_busy = true
+	buddy.set_in_machine(true)
+
+	var is_chipper := (mtype == "chipper")
+	AudioManager.play_sfx("chipper_rumble" if is_chipper else "mixer_spin", 1.5, 50)
+	AudioManager.play_voice("machine_chipper" if is_chipper else "machine_mixer", true, 300)
+	spawn_comic_popup("CHOMP! BRRR!" if is_chipper else "SPIN CYCLE!",
+		machine.position + Vector2(0, -135), Color(1.0, 0.78, 0.16))
+
+	var sp := machine.get_node_or_null("Sprite") as Sprite2D
+	var tw := machine.create_tween()
+	# Comical wild Cartoon Shake for ~1.1s while confetti/stars spray out!
+	for i in range(10):
+		var ox := randf_range(-16.0, 16.0)
+		var oy := randf_range(-10.0, 6.0)
+		var rot := randf_range(-0.14, 0.14) if is_chipper else float(i) * 0.25
+		tw.tween_property(sp, "position", Vector2(ox, oy), 0.09)
+		tw.parallel().tween_property(sp, "rotation", rot, 0.09)
+		if i % 2 == 0:
+			tw.tween_callback(func() -> void:
+				if not is_instance_valid(machine):
+					return
+				camera.add_trauma(0.22)
+				var spout := machine.position + (Vector2(98, -32) if is_chipper else Vector2(0, -70))
+				spawn_confetti_burst(spout, 8)
+				spawn_star_burst(spout, 4)
+			)
+
+	tw.tween_property(sp, "position", Vector2.ZERO, 0.08)
+	tw.parallel().tween_property(sp, "rotation", 0.0, 0.08)
+	tw.tween_callback(func() -> void:
+		if not is_instance_valid(machine) or buddy == null:
+			_machine_busy = false
+			return
+		var exit_pos := machine.position + (Vector2(110, -48) if is_chipper else Vector2(0, -110))
+		var launch_vel := Vector2(1150.0, -980.0) if is_chipper else Vector2(randf_range(-650, 650), -1380.0)
+		buddy.set_in_machine(false)
+		buddy.launch_from_position(exit_pos, launch_vel)
+		AudioManager.play_sfx("bomb_pop", 1.2, 50)
+		AudioManager.play_voice("big_hurt", false, 600)
+		camera.add_trauma(0.65)
+		camera.trigger_hitstop(0.036)
+		SaveManager.add_ko_damage(38.0)
+		spawn_comic_popup("WHOA-OAAA!", exit_pos, Color(1.0, 0.42, 0.24))
+		spawn_confetti_burst(exit_pos, 24)
+		spawn_coin_fountain(exit_pos, 7)
+		_machine_busy = false
+		_machine_cooldown = 1.6
+	)
+
+
+func _fire_freeze_ray(world_pos: Vector2) -> void:
+	var from_left := world_pos.x >= play_rect.get_center().x
+	var origin := Vector2(play_rect.position.x + (32.0 if from_left else play_rect.size.x - 32.0), world_pos.y)
+	var line := Line2D.new()
+	line.width = 18.0
+	line.default_color = Color(0.56, 0.94, 1.0, 0.92)
+	line.add_point(origin)
+	line.add_point(world_pos)
+	line.z_index = 38
+	_fx_layer.add_child(line)
+	var tw := line.create_tween()
+	tw.tween_property(line, "modulate:a", 0.0, 0.28)
+	tw.tween_callback(line.queue_free)
+
+	spawn_droplet_burst(world_pos, Color(0.68, 0.95, 1.0), 12)
+	if buddy != null and world_pos.distance_to(buddy.get_center_pos()) < 260.0:
+		buddy.freeze_buddy(5.0)
+		SaveManager.add_ko_damage(15.0)
+		spawn_comic_popup("BRRR!", buddy.get_center_pos() + Vector2(0, -100), Color(0.54, 0.92, 1.0))
+		spawn_coin_fountain(buddy.get_center_pos(), 3)
+	else:
+		AudioManager.play_sfx("ice_freeze", -3.0, 90)
+
+
+func _spawn_ball_or_duck(world_pos: Vector2) -> void:
+	var is_duck := _next_spawn_is_duck
+	_next_spawn_is_duck = not _next_spawn_is_duck
+
+	var body := RigidBody2D.new()
+	body.position = Vector2(
+		clampf(world_pos.x, play_rect.position.x + 56.0, play_rect.position.x + play_rect.size.x - 56.0),
+		clampf(world_pos.y, play_rect.position.y + 56.0, play_rect.position.y + play_rect.size.y - 56.0)
+	)
+	body.mass = 0.90 if is_duck else 1.25
+	body.continuous_cd = RigidBody2D.CCD_MODE_CAST_SHAPE
+	body.contact_monitor = true
+	body.max_contacts_reported = 3
+	body.collision_layer = GameData.LAYER_TOYS
+	body.collision_mask = GameData.LAYER_WALLS | GameData.LAYER_RAGDOLL | GameData.LAYER_TOYS | GameData.LAYER_ZONES
+	body.z_index = 18
+
+	var mat := PhysicsMaterial.new()
+	mat.bounce = 0.76 if is_duck else 0.92
+	mat.friction = 0.32 if is_duck else 0.20
+	body.physics_material_override = mat
+
+	var col := CollisionShape2D.new()
+	var sh := CircleShape2D.new()
+	sh.radius = 36.0 if is_duck else 48.0
+	col.shape = sh
+	body.add_child(col)
+
+	var sp := Sprite2D.new()
+	sp.texture = _tex_duck if is_duck else _tex_beach_ball
+	sp.scale = Vector2(0.56, 0.56) if is_duck else Vector2(0.60, 0.60)
+	body.add_child(sp)
+
+	# Toss gently toward Buddy so spawning ducks feels immediately fun!
+	var vel := Vector2(randf_range(-240, 240), randf_range(-260, -80))
+	if buddy != null and buddy.visible:
+		vel = (buddy.get_center_pos() - body.position).normalized() * 680.0
+	body.linear_velocity = vel
+	body.angular_velocity = randf_range(-6.0, 6.0)
+
+	body.body_entered.connect(func(_other: Node) -> void:
+		if body.linear_velocity.length() > 180.0:
+			AudioManager.play_sfx("squeak" if is_duck else "boing", -5.0, 110)
+	)
+
+	add_child(body)
+	_register_prop(body, PROP_LIFETIME) # Auto-disappears cleanly after 9s!
+	AudioManager.play_sfx("squeak" if is_duck else "pop", -2.0, 50)
+
+
+# =============================================================================
+# JUICE: KO CELEBRATION, PARTICLES, COMIC POPUPS & MAGNETIC COIN FOUNTAIN
+# =============================================================================
+func _on_ko_level_up(new_level: int, unlocked_toy_id: String) -> void:
+	AudioManager.play_sfx("ko_fanfare", 1.5, 50)
+	AudioManager.play_voice("ko", true, 200)
+	camera.add_trauma(0.60)
+	var center := play_rect.get_center()
+	spawn_confetti_burst(center, 46)
+	spawn_star_burst(center, 16)
+	var msg := "K.O.! LV %d!" % new_level
+	if unlocked_toy_id != "":
+		var info := GameData.get_toy(unlocked_toy_id)
+		msg = "K.O.! UNLOCKED %s!" % String(info["name"]).to_upper()
+	spawn_comic_popup(msg, center - Vector2(0, 80), Color(1.0, 0.88, 0.16))
+
+
 func _on_buddy_heavy_impact(pos: Vector2, speed: float) -> void:
 	camera.add_trauma(clampf(speed / 1900.0, 0.22, 0.68))
 	camera.trigger_hitstop(0.032)
-	var words := ["BONK!", "BOING!", "POW!", "WHOA!"]
+	SaveManager.add_ko_damage(clampf(speed / 95.0, 8.0, 22.0))
+	var words := ["OUCH!", "BONK!", "POW!", "WHOA!", "YOWZA!"]
 	spawn_comic_popup(words[randi() % words.size()], pos + Vector2(0, -32), Color(1.0, 0.86, 0.22))
 	spawn_star_burst(pos, 7)
-	spawn_coin_fountain(pos, clampi(int(speed / 320.0), 2, 6))
+	spawn_coin_fountain(pos, clampi(int(speed / 320.0), 2, 5))
 
 
 func _on_buddy_soft_impact(pos: Vector2, _speed: float) -> void:
 	camera.add_trauma(0.10)
+	SaveManager.add_ko_damage(4.0)
 	spawn_coin_fountain(pos, 1)
 
 
 func _on_buddy_tickled(pos: Vector2) -> void:
+	SaveManager.add_ko_damage(6.0)
 	spawn_music_notes(pos, 4)
 	spawn_coin_fountain(pos, 2)
 
 
 func _on_buddy_ice_shattered(pos: Vector2) -> void:
 	camera.add_trauma(0.45)
+	SaveManager.add_ko_damage(20.0)
 	spawn_comic_popup("SHATTER!", pos + Vector2(0, -60), Color(0.58, 0.94, 1.0))
 	spawn_droplet_burst(pos, Color(0.78, 0.96, 1.0), 18)
 	spawn_coin_fountain(pos, 5)
 
 
 func _on_buddy_bubble_popped(pos: Vector2) -> void:
+	SaveManager.add_ko_damage(10.0)
 	spawn_comic_popup("POP!", pos + Vector2(0, -60), Color(0.75, 0.94, 1.0))
 	spawn_droplet_burst(pos, Color(0.84, 0.96, 1.0), 12)
 	spawn_coin_fountain(pos, 3)
@@ -1009,10 +1036,10 @@ func _on_buddy_bubble_popped(pos: Vector2) -> void:
 func spawn_comic_popup(text: String, world_pos: Vector2, color: Color) -> void:
 	var holder := Node2D.new()
 	holder.position = Vector2(
-		clampf(world_pos.x, play_rect.position.x + 86.0, play_rect.position.x + play_rect.size.x - 86.0),
-		clampf(world_pos.y, play_rect.position.y + 64.0, play_rect.position.y + play_rect.size.y - 64.0)
+		clampf(world_pos.x, play_rect.position.x + 120.0, play_rect.position.x + play_rect.size.x - 120.0),
+		clampf(world_pos.y, play_rect.position.y + 68.0, play_rect.position.y + play_rect.size.y - 68.0)
 	)
-	holder.rotation = randf_range(-0.18, 0.18)
+	holder.rotation = randf_range(-0.14, 0.14)
 	holder.scale = Vector2(0.2, 0.2)
 	_fx_layer.add_child(holder)
 
@@ -1020,21 +1047,21 @@ func spawn_comic_popup(text: String, world_pos: Vector2, color: Color) -> void:
 	lbl.text = text
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lbl.custom_minimum_size = Vector2(240, 64)
-	lbl.position = Vector2(-120, -32)
+	lbl.custom_minimum_size = Vector2(460, 72)
+	lbl.position = Vector2(-230, -36)
 	if _font != null:
 		lbl.add_theme_font_override(&"font", _font)
-	lbl.add_theme_font_size_override(&"font_size", 40)
+	lbl.add_theme_font_size_override(&"font_size", 42)
 	lbl.add_theme_color_override(&"font_color", color)
 	lbl.add_theme_color_override(&"font_outline_color", Color(0.16, 0.11, 0.19, 1.0))
 	lbl.add_theme_constant_override(&"outline_size", 11)
 	holder.add_child(lbl)
 
-	var tw := create_tween()
+	var tw := holder.create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(holder, "scale", Vector2(1.08, 1.08), 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.tween_property(holder, "position:y", holder.position.y - 54.0, 0.65).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.tween_property(holder, "modulate:a", 0.0, 0.28).set_delay(0.42)
+	tw.tween_property(holder, "position:y", holder.position.y - 58.0, 0.72).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(holder, "modulate:a", 0.0, 0.30).set_delay(0.45)
 	tw.set_parallel(false)
 	tw.tween_callback(holder.queue_free)
 
@@ -1048,8 +1075,8 @@ func spawn_coin_fountain(world_pos: Vector2, count: int) -> void:
 		_fx_layer.add_child(c)
 
 		var arc_mid := c.position + Vector2(randf_range(-105, 105), randf_range(-135, -55))
-		var tw := create_tween()
-		tw.tween_property(c, "position", arc_mid, 0.26).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		var tw := c.create_tween()
+		tw.tween_property(c, "position", arc_mid, 0.25).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		tw.tween_interval(0.08 + float(i) * 0.04)
 		tw.set_parallel(true)
 		tw.tween_property(c, "position", coin_hud_target, 0.36).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
@@ -1082,7 +1109,7 @@ func spawn_music_notes(pos: Vector2, count: int) -> void:
 		n.scale = Vector2(0.45, 0.45)
 		n.modulate = GameData.PAINT_COLORS[randi() % GameData.PAINT_COLORS.size()]
 		_fx_layer.add_child(n)
-		var tw := create_tween()
+		var tw := n.create_tween()
 		tw.set_parallel(true)
 		tw.tween_property(n, "position", n.position + Vector2(randf_range(-55, 55), -110.0), 0.72).set_trans(Tween.TRANS_SINE)
 		tw.tween_property(n, "modulate:a", 0.0, 0.30).set_delay(0.42)
@@ -1103,7 +1130,7 @@ func spawn_confetti_burst(pos: Vector2, count: int) -> void:
 		var dist := randf_range(120.0, 390.0)
 		var apex := pos + Vector2(cos(ang) * dist, sin(ang) * dist - 60.0)
 		var end_pos := apex + Vector2(randf_range(-60, 60), randf_range(180, 340))
-		var tw := create_tween()
+		var tw := p.create_tween()
 		tw.set_parallel(true)
 		tw.tween_property(p, "position", apex, 0.34).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		tw.tween_property(p, "rotation", randf_range(-8.0, 8.0), 1.4)
@@ -1128,7 +1155,7 @@ func _spawn_radial_particles(pos: Vector2, tex: Texture2D, count: int, tint: Col
 		var ang := randf() * TAU
 		var dist := randf_range(min_d, max_d)
 		var dest := pos + Vector2(cos(ang) * dist, sin(ang) * dist + 40.0)
-		var tw := create_tween()
+		var tw := sp.create_tween()
 		tw.set_parallel(true)
 		tw.tween_property(sp, "position", dest, dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		tw.tween_property(sp, "rotation", randf_range(-5.0, 5.0), dur)

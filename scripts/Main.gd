@@ -61,7 +61,6 @@ func _ready() -> void:
 	_hud.toy_selected.connect(_toys.set_active_toy)
 	_hud.wash_requested.connect(_on_wash_requested)
 	_hud.reset_room_requested.connect(_on_reset_room)
-	_toys.zero_g_toggled.connect(_hud.set_zero_g_visual)
 	SaveManager.room_changed.connect(_apply_room_theme)
 
 	get_viewport().size_changed.connect(_on_viewport_resized)
