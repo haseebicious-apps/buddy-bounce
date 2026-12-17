@@ -17,6 +17,11 @@ const VOICE_CAPTIONS: Dictionary = {
 	"machine_chipper": ["Wait! Not the chipper!"],
 	"machine_mixer": ["Weeee! So dizzy!"],
 	"ko": ["Okay, you win!", "Whoa! New toy time!"],
+	"fire": ["Hot! Hot! My pants!", "Toasted marshmallow!"],
+	"saw": ["Hey! Watch my stitches!"],
+	"laser": ["Whoa! Too bright!"],
+	"tornado": ["Whoa! A tornado! Help!"],
+	"water": ["Brrr! Totally soaked!"],
 }
 
 var _players: Array[AudioStreamPlayer] = []
@@ -76,6 +81,10 @@ func _ready() -> void:
 	_register_group("chipper_rumble", ["res://assets/audio/chipper_rumble.wav"], 1.06)
 	_register_group("mixer_spin", ["res://assets/audio/mixer_spin.wav"], 1.08)
 	_register_group("ko_fanfare", ["res://assets/audio/ko_fanfare.wav"], 1.02)
+	_register_group("mega_boom", ["res://assets/audio/mega_boom.wav"], 1.08)
+	_register_group("flame_roar", ["res://assets/audio/flame_roar.wav"], 1.12)
+	_register_group("saw_buzz", ["res://assets/audio/saw_buzz.wav"], 1.12)
+	_register_group("mega_laser", ["res://assets/audio/mega_laser.wav"], 1.06)
 
 	# 25 Hilarious Spoken Buddy Cartoon Voice Lines!
 	_register_voices("hurt", [
@@ -117,6 +126,14 @@ func _ready() -> void:
 		"res://assets/audio/voices/ko_1.mp3",
 		"res://assets/audio/voices/ko_2.mp3",
 	])
+	_register_voices("fire", [
+		"res://assets/audio/voices/fire_1.mp3",
+		"res://assets/audio/voices/fire_2.mp3",
+	])
+	_register_voices("saw", ["res://assets/audio/voices/saw_1.mp3"])
+	_register_voices("laser", ["res://assets/audio/voices/laser_1.mp3"])
+	_register_voices("tornado", ["res://assets/audio/voices/tornado_1.mp3"])
+	_register_voices("water", ["res://assets/audio/voices/water_1.mp3"])
 
 	for p in ["res://assets/audio/coin_1.wav", "res://assets/audio/coin_2.wav", "res://assets/audio/coin_3.wav"]:
 		var st := load(p) as AudioStream

@@ -1,6 +1,6 @@
 extends Node
 
-## Persistent atomic JSON save manager (user://save_data.json) + Kick-the-Buddy KO Progress Bar.
+## Persistent atomic JSON save manager (user://save_data.json) + KO Progress Bar + Interactive Missions.
 
 signal coins_changed(new_coins: int)
 signal unlock_changed()
@@ -9,15 +9,19 @@ signal outfit_changed(outfit_id: String)
 signal prefs_changed()
 signal ko_progress_changed(current: float, max_val: float, level: int)
 signal ko_level_up(new_level: int, unlocked_toy_id: String)
+signal mission_updated(mission: Dictionary, progress: int)
+signal mission_completed(mission: Dictionary, unlocked_toy_id: String)
 
 const SAVE_PATH := "user://save_data.json"
 const SAVE_TMP := "user://save_data.tmp"
 
-var coins: int = 25
+var coins: int = 20
 var ko_level: int = 1
 var ko_progress: float = 0.0
 var unlocked_toys: Array[String] = []
 var unlocked_outfits: Array[String] = []
+var completed_missions: Array[String] = []
+var mission_counts: Dictionary = {} # mission_id -> int
 var selected_room: String = "playroom"
 var selected_outfit: String = "default"
 var mute_music: bool = false
@@ -45,7 +49,7 @@ func _process(delta: float) -> void:
 func _init_defaults() -> void:
 	unlocked_toys.clear()
 	for t in GameData.TOYS:
-		if int(t["cost"]) == 0:
+		if int(t["cost"]) == 0 and not bool(t.get("secret", false)):
 			unlocked_toys.append(String(t["id"]))
 	unlocked_outfits.clear()
 	for o in GameData.OUTFITS:
@@ -53,9 +57,67 @@ func _init_defaults() -> void:
 			unlocked_outfits.append(String(o["id"]))
 
 
+func reset_progression() -> void:
+	coins = 20
+	ko_level = 1
+	ko_progress = 0.0
+	completed_missions.clear()
+	mission_counts.clear()
+	all_unlocked = false
+	_init_defaults()
+	coins_changed.emit(coins)
+	unlock_changed.emit()
+	ko_progress_changed.emit(ko_progress, get_ko_max(), ko_level)
+	var m := get_active_mission()
+	mission_updated.emit(m, int(mission_counts.get(String(m.get("id", "")), 0)))
+	prefs_changed.emit()
+	_mark_dirty(true)
+
+
+func get_active_mission() -> Dictionary:
+	for m in GameData.MISSIONS:
+		var mid: String = m["id"]
+		if not completed_missions.has(mid):
+			return m
+	return {}
+
+
+func get_active_mission_progress() -> int:
+	var m := get_active_mission()
+	if m.is_empty():
+		return 0
+	return int(mission_counts.get(String(m["id"]), 0))
+
+
+func record_mission_event(event_key: String, amount: int = 1) -> void:
+	var m := get_active_mission()
+	if m.is_empty():
+		return
+	if String(m["event"]) != event_key:
+		return
+	var mid: String = m["id"]
+	var cur := int(mission_counts.get(mid, 0)) + amount
+	var goal := int(m["goal"])
+	mission_counts[mid] = cur
+	if cur >= goal:
+		completed_missions.append(mid)
+		var reward_toy: String = m["unlock"]
+		if reward_toy != "" and not unlocked_toys.has(reward_toy):
+			unlocked_toys.append(reward_toy)
+		coins += 30
+		coins_changed.emit(coins)
+		unlock_changed.emit()
+		mission_completed.emit(m, reward_toy)
+		var nxt := get_active_mission()
+		mission_updated.emit(nxt, int(mission_counts.get(String(nxt.get("id", "")), 0)))
+		_mark_dirty(true)
+	else:
+		mission_updated.emit(m, cur)
+		_mark_dirty(false)
+
+
 func get_ko_max() -> float:
-	# Generous fast-paced bar so kids unlock a crazy new machine/gun every 30-45 seconds!
-	return 100.0 + float(mini(ko_level - 1, 10)) * 25.0
+	return 110.0 + float(mini(ko_level - 1, 12)) * 25.0
 
 
 func add_ko_damage(amount: float) -> void:
@@ -66,7 +128,6 @@ func add_ko_damage(amount: float) -> void:
 	if ko_progress >= max_v:
 		ko_progress = 0.0
 		ko_level += 1
-		# Auto-unlock the next locked weapon or machine!
 		var newly_unlocked := ""
 		for tid in GameData.KO_UNLOCK_ORDER:
 			if not unlocked_toys.has(tid):
@@ -96,7 +157,7 @@ func load_data() -> void:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
 	var d: Dictionary = parsed
-	coins = maxi(0, int(d.get("coins", 25)))
+	coins = maxi(0, int(d.get("coins", 20)))
 	ko_level = maxi(1, int(d.get("ko_level", 1)))
 	ko_progress = clampf(float(d.get("ko_progress", 0.0)), 0.0, get_ko_max())
 	selected_room = String(d.get("selected_room", "playroom"))
@@ -120,6 +181,17 @@ func load_data() -> void:
 			if not unlocked_outfits.has(s):
 				unlocked_outfits.append(s)
 
+	var saved_m: Variant = d.get("completed_missions", [])
+	if typeof(saved_m) == TYPE_ARRAY:
+		for mid in saved_m:
+			var s := String(mid)
+			if not completed_missions.has(s):
+				completed_missions.append(s)
+
+	var saved_mc: Variant = d.get("mission_counts", {})
+	if typeof(saved_mc) == TYPE_DICTIONARY:
+		mission_counts = saved_mc
+
 
 func _mark_dirty(immediate := false) -> void:
 	if immediate:
@@ -132,11 +204,14 @@ func _mark_dirty(immediate := false) -> void:
 
 func _write_atomic() -> void:
 	var payload := {
+		"save_version": 4,
 		"coins": coins,
 		"ko_level": ko_level,
 		"ko_progress": ko_progress,
 		"unlocked_toys": unlocked_toys,
 		"unlocked_outfits": unlocked_outfits,
+		"completed_missions": completed_missions,
+		"mission_counts": mission_counts,
 		"selected_room": selected_room,
 		"selected_outfit": selected_outfit,
 		"mute_music": mute_music,
@@ -174,6 +249,9 @@ func try_unlock_toy(toy_id: String) -> bool:
 	if is_toy_unlocked(toy_id):
 		return true
 	var info := GameData.get_toy(toy_id)
+	# Secret Super-Weapons can ONLY be unlocked via Missions (or Parent Unlock All)!
+	if bool(info.get("secret", false)):
+		return false
 	var cost := int(info.get("cost", 0))
 	if coins < cost:
 		return false

@@ -117,13 +117,14 @@ func _on_wash_requested() -> void:
 	var vp_size := get_viewport_rect().size
 	_decals.play_sparkle_shower(vp_size, func() -> void:
 		_toys.clear_all_props()
-		_buddy.apply_splash_wet(1.5)
+		_buddy.apply_soaked_wash(2.2)
 	)
 
 
 func _on_reset_room() -> void:
 	_decals.clear_all()
 	_toys.clear_all_props()
+	_buddy.clear_body_splats()
 	_buddy.reset_to_center()
 
 

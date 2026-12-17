@@ -10,6 +10,7 @@ signal soft_impact(world_pos: Vector2, speed: float)
 signal tickled(world_pos: Vector2)
 signal ice_shattered(world_pos: Vector2)
 signal bubble_popped(world_pos: Vector2)
+signal ceiling_slammed(world_pos: Vector2)
 
 enum ExpressionState { IDLE, GRABBED, FLYING, DIZZY, LAUGHING, FROZEN, SPLASHED }
 
@@ -61,10 +62,27 @@ var _speech_label: Label
 var _speech_tween: Tween
 var _font: Font
 
+# Visible stick-on body/face splats, soaking wet drips, soot-toast & electric shock!
+var _body_splats: Array[Sprite2D] = []
+var _soot_timer: float = 0.0
+var _electric_timer: float = 0.0
+var _drip_acc: float = 0.0
+var _smoke_acc: float = 0.0
+var _tex_paint_1: Texture2D
+var _tex_paint_2: Texture2D
+var _tex_cream: Texture2D
+var _tex_droplet: Texture2D
+var _tex_smoke: Texture2D
+
 
 func _ready() -> void:
 	_base_shader = load("res://shaders/buddy_juice.gdshader") as Shader
 	_font = load("res://assets/fonts/Outfit-Bold.ttf") as Font
+	_tex_paint_1 = load("res://assets/sprites/toys/paint_splat_1.png")
+	_tex_paint_2 = load("res://assets/sprites/toys/paint_splat_2.png")
+	_tex_cream = load("res://assets/sprites/toys/cream_splat.png")
+	_tex_droplet = load("res://assets/sprites/toys/droplet.png")
+	_tex_smoke = load("res://assets/sprites/toys/smoke_puff.png")
 	_preload_head_textures()
 	_build_floor_shadow()
 	_build_ragdoll(Vector2(360, 520))
@@ -430,6 +448,23 @@ func _process_elemental_states(delta: float) -> void:
 		var wet_val := clampf(_wet_timer / 4.5, 0.0, 1.0)
 		for limb: BuddyLimb in limbs.values():
 			limb.set_wet_shader(wet_val)
+		# Continuous visible dripping water drops falling off drenched Buddy!
+		_drip_acc += delta
+		if _drip_acc >= 0.11 and visible:
+			_drip_acc = 0.0
+			_spawn_body_drip()
+
+	if _soot_timer > 0.0:
+		_soot_timer -= delta
+		_smoke_acc += delta
+		if _smoke_acc >= 0.16 and visible:
+			_smoke_acc = 0.0
+			_spawn_body_smoke()
+
+	if _electric_timer > 0.0:
+		_electric_timer -= delta
+		for limb: BuddyLimb in limbs.values():
+			limb.apply_central_impulse(Vector2(randf_range(-160, 160), randf_range(-160, 160)) * limb.mass)
 
 
 func _process_watchdog() -> void:
@@ -632,6 +667,94 @@ func apply_radial_impulse(origin: Vector2, strength: float, radius: float = 420.
 		AudioManager.play_voice("hurt", false, 680)
 
 
+func _spawn_body_drip() -> void:
+	var drip := Sprite2D.new()
+	drip.texture = _tex_droplet
+	drip.position = torso.global_position + Vector2(randf_range(-56, 56), randf_range(-85, 45))
+	drip.scale = Vector2(0.42, 0.48)
+	drip.modulate = Color(0.32, 0.84, 1.0, 0.92)
+	drip.z_index = 20
+	add_child(drip)
+	var tw := drip.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(drip, "position:y", drip.position.y + randf_range(95, 165), 0.42).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(drip, "modulate:a", 0.0, 0.18).set_delay(0.24)
+	tw.set_parallel(false)
+	tw.tween_callback(drip.queue_free)
+
+
+func _spawn_body_smoke() -> void:
+	var sm := Sprite2D.new()
+	sm.texture = _tex_smoke
+	sm.position = head.global_position + Vector2(randf_range(-34, 34), -48.0)
+	sm.scale = Vector2(0.36, 0.36)
+	sm.modulate = Color(0.85, 0.82, 0.88, 0.72)
+	sm.z_index = 21
+	add_child(sm)
+	var tw := sm.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(sm, "position", sm.position + Vector2(randf_range(-38, 38), -110.0), 0.68)
+	tw.tween_property(sm, "scale", Vector2(0.82, 0.82), 0.68)
+	tw.tween_property(sm, "modulate:a", 0.0, 0.35).set_delay(0.33)
+	tw.set_parallel(false)
+	tw.tween_callback(sm.queue_free)
+
+
+func add_body_splat(world_pos: Vector2, color: Color, is_pie: bool = false) -> void:
+	# Stick vibrant paint or whipped cream DIRECTLY onto Buddy's face/torso/limb!
+	var best_limb: BuddyLimb = head
+	var best_d := 99999.0
+	for limb: BuddyLimb in limbs.values():
+		var d := limb.global_position.distance_to(world_pos)
+		if d < best_d:
+			best_d = d
+			best_limb = limb
+
+	var sp := Sprite2D.new()
+	sp.texture = _tex_cream if is_pie else (_tex_paint_1 if randf() < 0.5 else _tex_paint_2)
+	var local_p := best_limb.to_local(world_pos).limit_length(36.0)
+	sp.position = local_p
+	sp.rotation = randf() * TAU
+	var sc := randf_range(0.46, 0.62) if is_pie else randf_range(0.34, 0.52)
+	sp.scale = Vector2(sc, sc)
+	sp.modulate = Color.WHITE if is_pie else Color(color.r, color.g, color.b, 0.94)
+	sp.z_index = 6
+	best_limb.add_child(sp)
+	_body_splats.append(sp)
+	while _body_splats.size() > 14:
+		var old: Sprite2D = _body_splats.pop_front()
+		if is_instance_valid(old):
+			old.queue_free()
+
+
+func clear_body_splats() -> void:
+	for sp in _body_splats:
+		if is_instance_valid(sp):
+			sp.queue_free()
+	_body_splats.clear()
+	_soot_timer = 0.0
+
+
+func apply_soaked_wash(duration: float = 5.5) -> void:
+	clear_body_splats()
+	_wet_timer = maxf(_wet_timer, duration)
+	if not is_frozen:
+		set_expression(ExpressionState.SPLASHED, 2.2)
+		AudioManager.play_voice("water", false, 800)
+
+
+func apply_soot(duration: float = 4.2) -> void:
+	_soot_timer = maxf(_soot_timer, duration)
+	if not is_frozen:
+		set_expression(ExpressionState.DIZZY, 2.0)
+
+
+func apply_electric_shock(duration: float = 0.72) -> void:
+	_electric_timer = maxf(_electric_timer, duration)
+	if not is_frozen:
+		set_expression(ExpressionState.DIZZY, 1.8)
+
+
 func apply_splash_wet(duration: float = 4.2) -> void:
 	_wet_timer = maxf(_wet_timer, duration)
 	if not is_frozen:
@@ -795,6 +918,18 @@ func _process_depth_perspective(delta: float) -> void:
 
 	var shade := lerpf(0.92, 1.02, norm_y)
 	var tint := Color(shade, shade, shade, 1.0)
+	if _electric_timer > 0.0:
+		# Bright flashing cartoon electric shock strobe!
+		var flash := (Time.get_ticks_msec() / 45) % 2 == 0
+		tint = Color(1.4, 1.4, 0.45, 1.0) if flash else Color(0.45, 1.35, 1.5, 1.0)
+	elif _soot_timer > 0.0:
+		# Comical Tom-and-Jerry toasted charcoal soot tint!
+		var st := clampf(_soot_timer / 1.5, 0.0, 1.0)
+		tint = tint.lerp(Color(0.32, 0.27, 0.25, 1.0), st * 0.85)
+	elif _wet_timer > 0.4:
+		# Visibly drenched blue-glossy wet tint!
+		var wt := clampf(_wet_timer / 3.0, 0.0, 1.0)
+		tint = tint.lerp(Color(0.74, 0.90, 1.08, 1.0), wt * 0.65)
 	for limb: BuddyLimb in limbs.values():
 		if limb.sprite != null:
 			var bscale: Vector2 = limb.get_meta("base_scale")
@@ -911,9 +1046,11 @@ func reset_to_center() -> void:
 	set_expression(ExpressionState.IDLE, 0.2)
 
 
-func _on_limb_impact(limb: BuddyLimb, world_pos: Vector2, speed: float, _other: Node) -> void:
+func _on_limb_impact(limb: BuddyLimb, world_pos: Vector2, speed: float, other: Node) -> void:
 	if _impact_grace_timer > 0.0:
 		return
+	if other != null and other.name == "Ceiling" and speed >= 450.0:
+		ceiling_slammed.emit(world_pos)
 	if is_frozen and speed > 620.0:
 		unfreeze(true)
 		heavy_impact.emit(world_pos, speed)

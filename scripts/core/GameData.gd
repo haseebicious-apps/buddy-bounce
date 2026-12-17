@@ -1,7 +1,7 @@
 extends Node
 
-## Static catalog of all 16 toys (4 tabs; Grab Hand is a dedicated bottom-right button),
-## 4 room themes, 8 outfits, and KO Level-Up unlock progression.
+## Static catalog of all 20 toys across 5 tabs (including 4 SECRET "???" Super-Weapons),
+## interactive Mission challenges, 4 room themes, and 8 Buddy outfits.
 
 const LAYER_WALLS := 1
 const LAYER_RAGDOLL := 2
@@ -9,41 +9,66 @@ const LAYER_TOYS := 4
 const LAYER_ZONES := 8
 
 const TOYS: Array[Dictionary] = [
-	# Tab 0 — Slapstick & Fun (All 4 FREE from second 1!)
-	{"id": "glove", "tab": 0, "name": "Punch", "hint": "Tap anywhere to PUNCH!", "icon": "res://assets/icons/toy_03.png", "cost": 0},
-	{"id": "popgun", "tab": 0, "name": "Pop Gun", "hint": "Tap or hold to BLAST corks!", "icon": "res://assets/icons/toy_popgun.png", "cost": 0},
-	{"id": "feather", "tab": 0, "name": "Tickle", "hint": "Rub Buddy to make him GIGGLE!", "icon": "res://assets/icons/toy_02.png", "cost": 0},
-	{"id": "trampoline", "tab": 0, "name": "Bounce", "hint": "Tap to place a bouncy Trampoline!", "icon": "res://assets/icons/toy_04.png", "cost": 0},
+	# Tab 0 — Slapstick & Fun (3 starter toys free + Bounce unlocked via Mission/Coins!)
+	{"id": "glove", "tab": 0, "name": "Punch", "hint": "Tap anywhere to PUNCH Buddy!", "icon": "res://assets/icons/toy_03.png", "cost": 0, "secret": false},
+	{"id": "popgun", "tab": 0, "name": "Pop Gun", "hint": "Tap or hold to rapid-fire corks!", "icon": "res://assets/icons/toy_popgun.png", "cost": 0, "secret": false},
+	{"id": "feather", "tab": 0, "name": "Tickle", "hint": "Rub Buddy to make him giggle!", "icon": "res://assets/icons/toy_02.png", "cost": 0, "secret": false},
+	{"id": "trampoline", "tab": 0, "name": "Bounce", "hint": "Place a MEGA Trampoline! Launches Buddy to the ceiling!", "icon": "res://assets/icons/toy_04.png", "cost": 30, "secret": false},
 
-	# Tab 1 — Splats & Zappers (All 4 FREE from second 1!)
-	{"id": "paintball", "tab": 1, "name": "Paint", "hint": "Tap or hold to SPLAT paint!", "icon": "res://assets/icons/toy_05.png", "cost": 0},
-	{"id": "pie", "tab": 1, "name": "Pie", "hint": "Tap anywhere to throw a Cream Pie!", "icon": "res://assets/icons/toy_06.png", "cost": 0},
-	{"id": "balloon", "tab": 1, "name": "Water", "hint": "Tap to SPLASH & wash paint!", "icon": "res://assets/icons/toy_07.png", "cost": 0},
-	{"id": "zapper", "tab": 1, "name": "Zapper", "hint": "Tap to ZAP Buddy with silly sparks!", "icon": "res://assets/icons/toy_zapper.png", "cost": 0},
+	# Tab 1 — Splats & Zappers (Unlock via Missions, KO Level-Ups, or Coins!)
+	{"id": "pie", "tab": 1, "name": "Pie", "hint": "Slaps whipped cream right on Buddy's face!", "icon": "res://assets/icons/toy_06.png", "cost": 25, "secret": false},
+	{"id": "paintball", "tab": 1, "name": "Paint", "hint": "Hold to cover Buddy & the wall in neon paint!", "icon": "res://assets/icons/toy_05.png", "cost": 35, "secret": false},
+	{"id": "balloon", "tab": 1, "name": "Water", "hint": "Soaks Buddy dripping wet & washes paint/soot off!", "icon": "res://assets/icons/toy_07.png", "cost": 40, "secret": false},
+	{"id": "zapper", "tab": 1, "name": "Zapper", "hint": "Zaps Buddy with flashing cartoon electric shock!", "icon": "res://assets/icons/toy_zapper.png", "cost": 55, "secret": false},
 
-	# Tab 2 — Big Guns & Boom (Unlock via KO Bar OR Coins!)
-	{"id": "plunger", "tab": 2, "name": "Plunger", "hint": "Tap to shoot a giant Plunger!", "icon": "res://assets/icons/toy_plunger.png", "cost": 30},
-	{"id": "bazooka", "tab": 2, "name": "Rocket", "hint": "Tap to launch a cartoon Rocket!", "icon": "res://assets/icons/toy_bazooka.png", "cost": 55},
-	{"id": "bomb", "tab": 2, "name": "Bomb", "hint": "Tap to drop a ticking Popcorn Bomb!", "icon": "res://assets/icons/toy_15.png", "cost": 75},
-	{"id": "anvil", "tab": 2, "name": "Anvil", "hint": "Tap to drop a heavy Plush Anvil!", "icon": "res://assets/icons/toy_16.png", "cost": 95},
+	# Tab 2 — Big Guns & Boom
+	{"id": "bomb", "tab": 2, "name": "Mega Bomb", "hint": "Drops a huge ticking cartoon bomb — KABOOM!", "icon": "res://assets/icons/toy_15.png", "cost": 50, "secret": false},
+	{"id": "plunger", "tab": 2, "name": "Plunger", "hint": "Fires giant suction plungers straight at your tap!", "icon": "res://assets/icons/toy_plunger.png", "cost": 65, "secret": false},
+	{"id": "bazooka", "tab": 2, "name": "Rocket", "hint": "Launches a massive whistling cartoon rocket!", "icon": "res://assets/icons/toy_bazooka.png", "cost": 80, "secret": false},
+	{"id": "anvil", "tab": 2, "name": "Anvil", "hint": "Drops a heavy squeaky plush anvil from above!", "icon": "res://assets/icons/toy_16.png", "cost": 95, "secret": false},
 
-	# Tab 3 — Funny Machines & Magic (Unlock via KO Bar OR Coins!)
-	{"id": "chipper", "tab": 3, "name": "Chipper", "hint": "Tap to spawn Cartoon Chipper! Toss Buddy in!", "icon": "res://assets/icons/toy_chipper.png", "cost": 50},
-	{"id": "mixer", "tab": 3, "name": "Spinner", "hint": "Tap to spawn Spin-Cycle Washer!", "icon": "res://assets/icons/toy_mixer.png", "cost": 70},
-	{"id": "freeze", "tab": 3, "name": "Freeze", "hint": "Tap Buddy to freeze him in an Ice Cube!", "icon": "res://assets/icons/toy_13.png", "cost": 40},
-	{"id": "balls", "tab": 3, "name": "Ducks", "hint": "Tap to toss squeaky Ducks & Balls!", "icon": "res://assets/icons/toy_09.png", "cost": 35},
+	# Tab 3 — Funny Machines & Magic
+	{"id": "chipper", "tab": 3, "name": "Chipper", "hint": "Toss Buddy in to shred plush stuffing & re-poof!", "icon": "res://assets/icons/toy_chipper.png", "cost": 75, "secret": false},
+	{"id": "mixer", "tab": 3, "name": "Washer", "hint": "Watch Buddy spin dizzy inside the soapy drum!", "icon": "res://assets/icons/toy_mixer.png", "cost": 90, "secret": false},
+	{"id": "freeze", "tab": 3, "name": "Freeze", "hint": "Freezes Buddy into a shatterable sliding ice cube!", "icon": "res://assets/icons/toy_13.png", "cost": 60, "secret": false},
+	{"id": "balls", "tab": 3, "name": "Ducks", "hint": "Toss squeaky ducks & bouncy balls (auto-clean)!", "icon": "res://assets/icons/toy_09.png", "cost": 45, "secret": false},
+
+	# Tab 4 — SECRET "???" SUPER-WEAPONS (Unlocked ONLY via Interactive Missions!)
+	{"id": "flame", "tab": 4, "name": "Flamer", "hint": "Hold to roast Buddy cartoon-toasty! Cool with Water!", "icon": "res://assets/icons/toy_flame.png", "cost": 0, "secret": true, "unlock_hint": "Complete Missions to reveal!"},
+	{"id": "saw", "tab": 4, "name": "Buzzsaw", "hint": "Hold & drag the spinning saw to spray plush fluff!", "icon": "res://assets/icons/toy_saw.png", "cost": 0, "secret": true, "unlock_hint": "Complete Missions to reveal!"},
+	{"id": "laser", "tab": 4, "name": "Mega Laser", "hint": "Calls a giant orbital sky beam straight down!", "icon": "res://assets/icons/toy_laser.png", "cost": 0, "secret": true, "unlock_hint": "Complete Missions to reveal!"},
+	{"id": "tornado", "tab": 4, "name": "Tornado", "hint": "Spawns a roaring twister that hurls Buddy everywhere!", "icon": "res://assets/icons/toy_tornado.png", "cost": 0, "secret": true, "unlock_hint": "Complete Missions to reveal!"},
 ]
 
-# Order in which filling the KO Progress Bar automatically unlocks crazy new machines & guns!
+# Interactive sequential Missions that keep kids hooked & unlock exciting toys + Secret Super-Weapons!
+const MISSIONS: Array[Dictionary] = [
+	{"id": "m_hit", "event": "hit", "goal": 5, "text": "Punch or Shoot Buddy 5x", "unlock": "pie"},
+	{"id": "m_ceiling", "event": "ceiling", "goal": 1, "text": "Fling Buddy into the CEILING!", "unlock": "trampoline"},
+	{"id": "m_splat", "event": "splat", "goal": 4, "text": "Splat Buddy with 4 Pies/Paint", "unlock": "bomb"},
+	{"id": "m_blast", "event": "blast", "goal": 2, "text": "Blast Buddy with 2 Mega Bombs!", "unlock": "bazooka"},
+	{"id": "m_rocket", "event": "zap_or_rocket", "goal": 3, "text": "Hit Buddy with 3 Rockets/Zaps", "unlock": "chipper"},
+	{"id": "m_chipper", "event": "chipper_run", "goal": 1, "text": "Put Buddy in the Wood Chipper!", "unlock": "mixer"},
+	{"id": "m_washer", "event": "mixer_run", "goal": 1, "text": "Spin Buddy in the Washer!", "unlock": "flame"},
+	{"id": "m_flame", "event": "fire_hit", "goal": 3, "text": "Toast Buddy with the Flamer 3x!", "unlock": "saw"},
+	{"id": "m_saw", "event": "saw_hit", "goal": 3, "text": "Spray fluff with Buzzsaw 3x!", "unlock": "laser"},
+	{"id": "m_laser", "event": "laser_hit", "goal": 2, "text": "Blast Buddy with Mega Laser 2x!", "unlock": "tornado"},
+]
+
+# KO Level-Up auto-unlock order (standard toys only — Secret Tab 5 stays Mission-exclusive!)
 const KO_UNLOCK_ORDER: Array[String] = [
-	"chipper",
+	"paintball",
+	"balloon",
+	"zapper",
 	"plunger",
-	"bazooka",
-	"mixer",
-	"bomb",
 	"freeze",
-	"anvil",
 	"balls",
+	"anvil",
+	"pie",
+	"trampoline",
+	"bomb",
+	"bazooka",
+	"chipper",
+	"mixer",
 ]
 
 const TAB_ICONS: Array[String] = [
@@ -51,6 +76,7 @@ const TAB_ICONS: Array[String] = [
 	"res://assets/icons/tab_2.png",
 	"res://assets/icons/tab_3.png",
 	"res://assets/icons/tab_4.png",
+	"res://assets/icons/tab_5.png",
 ]
 
 const ROOMS: Array[Dictionary] = [
@@ -100,12 +126,12 @@ const OUTFITS: Array[Dictionary] = [
 ]
 
 const PAINT_COLORS: Array[Color] = [
-	Color(1.0, 0.28, 0.46),
-	Color(0.20, 0.78, 1.0),
-	Color(1.0, 0.80, 0.16),
-	Color(0.36, 0.88, 0.42),
-	Color(0.72, 0.36, 1.0),
-	Color(1.0, 0.50, 0.18),
+	Color(1.0, 0.24, 0.46),
+	Color(0.16, 0.78, 1.0),
+	Color(1.0, 0.80, 0.14),
+	Color(0.30, 0.90, 0.40),
+	Color(0.74, 0.34, 1.0),
+	Color(1.0, 0.48, 0.14),
 ]
 
 

@@ -19,6 +19,10 @@ var _ko_bar: ProgressBar
 var _ko_level_lbl: Label
 var _ko_next_lbl: Label
 var _ko_next_icon: TextureRect
+var _mission_panel: PanelContainer
+var _mission_label: Label
+var _mission_count_lbl: Label
+var _mission_reward_icon: TextureRect
 var _unlock_banner: PanelContainer
 var _unlock_banner_icon: TextureRect
 var _unlock_banner_title: Label
@@ -68,6 +72,7 @@ func _ready() -> void:
 
 	_build_top_bar()
 	_build_ko_bar()
+	_build_mission_bar()
 	_build_bottom_dock()
 	_build_grab_hand_button()
 	_build_hint_toast()
@@ -80,9 +85,12 @@ func _ready() -> void:
 	SaveManager.prefs_changed.connect(_sync_fps_visibility)
 	SaveManager.ko_progress_changed.connect(_on_ko_progress_changed)
 	SaveManager.ko_level_up.connect(_on_ko_level_up_banner)
+	SaveManager.mission_updated.connect(_on_mission_updated)
+	SaveManager.mission_completed.connect(_on_mission_completed_banner)
 
 	_on_coins_changed(SaveManager.coins)
 	_on_ko_progress_changed(SaveManager.ko_progress, SaveManager.get_ko_max(), SaveManager.ko_level)
+	_on_mission_updated(SaveManager.get_active_mission(), SaveManager.get_active_mission_progress())
 	_select_tab(0)
 	_update_grab_visual()
 	_sync_fps_visibility()
@@ -105,6 +113,8 @@ func is_point_over_hud(screen_pos: Vector2) -> bool:
 	if _top_bar != null and _top_bar.get_global_rect().grow(6.0).has_point(screen_pos):
 		return true
 	if _ko_panel != null and _ko_panel.get_global_rect().grow(4.0).has_point(screen_pos):
+		return true
+	if _mission_panel != null and _mission_panel.visible and _mission_panel.get_global_rect().grow(4.0).has_point(screen_pos):
 		return true
 	if _bottom_dock != null and _bottom_dock.get_global_rect().grow(6.0).has_point(screen_pos):
 		return true
@@ -146,15 +156,25 @@ func refresh_safe_layout() -> void:
 
 	# KO Progress Bar slim strip cleanly centered right under top bar
 	var ko_w := minf(top_w, 640.0)
-	var ko_h := 50.0
+	var ko_h := 46.0
 	_ko_panel.position = Vector2((vp_size.x - ko_w) * 0.5, top_pad + top_h + 6.0)
 	_ko_panel.size = Vector2(ko_w, ko_h)
+
+	# Interactive Mission Pill right beneath KO Bar
+	var m_bottom := _ko_panel.position.y + ko_h
+	if _mission_panel != null:
+		var mw := minf(top_w, 640.0)
+		var mh := 44.0
+		_mission_panel.position = Vector2((vp_size.x - mw) * 0.5, m_bottom + 5.0)
+		_mission_panel.size = Vector2(mw, mh)
+		if _mission_panel.visible:
+			m_bottom += mh + 5.0
 
 	if _unlock_banner != null:
 		var ub_w := minf(usable_w - 28.0, 560.0)
 		var ub_h := 124.0
 		_unlock_banner.size = Vector2(ub_w, ub_h)
-		_unlock_banner.position = Vector2((vp_size.x - ub_w) * 0.5, _ko_panel.position.y + ko_h + 12.0)
+		_unlock_banner.position = Vector2((vp_size.x - ub_w) * 0.5, m_bottom + 10.0)
 
 	# Bottom Dock + Dedicated Big Circular Grab Hand Button!
 	var grab_sz := 116.0 if is_landscape else 108.0
@@ -187,8 +207,8 @@ func refresh_safe_layout() -> void:
 	_hint_panel.size = Vector2(hw, 52.0)
 	_hint_panel.position = Vector2((vp_size.x - hw) * 0.5, _bottom_dock.position.y - 62.0)
 
-	_fps_label.position = Vector2(left_pad + 6.0, _ko_panel.position.y + ko_h + 6.0)
-	top_safe_inset = _ko_panel.position.y + ko_h + 6.0
+	_fps_label.position = Vector2(left_pad + 6.0, m_bottom + 6.0)
+	top_safe_inset = m_bottom + 6.0
 
 
 func _make_panel_style(bg: Color, border: Color, radius: int = 24, border_w: int = 4) -> StyleBoxFlat:
@@ -354,6 +374,90 @@ func _update_next_unlock_icon() -> void:
 		_ko_next_lbl.text = "+25c Bonus"
 
 
+func _build_mission_bar() -> void:
+	_mission_panel = PanelContainer.new()
+	_mission_panel.add_theme_stylebox_override(&"panel",
+		_make_panel_style(Color(0.14, 0.34, 0.58, 0.92), Color(0.45, 0.88, 1.0, 0.95), 20, 3))
+	_root.add_child(_mission_panel)
+
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override(&"separation", 8)
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	_mission_panel.add_child(h)
+
+	var tag := Label.new()
+	tag.text = "GOAL:"
+	if _font != null:
+		tag.add_theme_font_override(&"font", _font)
+	tag.add_theme_font_size_override(&"font_size", 18)
+	tag.add_theme_color_override(&"font_color", Color(1.0, 0.88, 0.28))
+	h.add_child(tag)
+
+	_mission_label = Label.new()
+	_mission_label.text = "Punch or Shoot Buddy 5x"
+	_mission_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if _font != null:
+		_mission_label.add_theme_font_override(&"font", _font)
+	_mission_label.add_theme_font_size_override(&"font_size", 19)
+	_mission_label.add_theme_color_override(&"font_color", Color.WHITE)
+	h.add_child(_mission_label)
+
+	_mission_count_lbl = Label.new()
+	_mission_count_lbl.text = "0/5"
+	if _font != null:
+		_mission_count_lbl.add_theme_font_override(&"font", _font)
+	_mission_count_lbl.add_theme_font_size_override(&"font_size", 19)
+	_mission_count_lbl.add_theme_color_override(&"font_color", Color(0.46, 0.96, 0.56))
+	h.add_child(_mission_count_lbl)
+
+	_mission_reward_icon = TextureRect.new()
+	_mission_reward_icon.custom_minimum_size = Vector2(32, 32)
+	_mission_reward_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_mission_reward_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	h.add_child(_mission_reward_icon)
+
+
+func _on_mission_updated(mission: Dictionary, progress: int) -> void:
+	if _mission_panel == null:
+		return
+	if mission.is_empty():
+		_mission_panel.visible = false
+		return
+	_mission_panel.visible = true
+	_mission_label.text = String(mission["text"])
+	_mission_count_lbl.text = "%d/%d" % [progress, int(mission["goal"])]
+	var reward_id := String(mission["unlock"])
+	var rinfo := GameData.get_toy(reward_id)
+	if bool(rinfo.get("secret", false)):
+		_mission_reward_icon.texture = load("res://assets/icons/icon_mystery.png")
+	else:
+		_mission_reward_icon.texture = load(String(rinfo["icon"]))
+
+
+func _on_mission_completed_banner(_mission: Dictionary, unlocked_toy_id: String) -> void:
+	if _unlock_banner == null or unlocked_toy_id == "":
+		return
+	var info := GameData.get_toy(unlocked_toy_id)
+	_unlock_banner_toy_id = unlocked_toy_id
+	_unlock_banner_icon.texture = load(String(info["icon"]))
+	var prefix := "SECRET UNLOCKED" if bool(info.get("secret", false)) else "MISSION UNLOCKED"
+	_unlock_banner_title.text = "%s: %s!" % [prefix, String(info["name"]).to_upper()]
+	_unlock_banner_btn.visible = true
+	_select_tab(int(info["tab"]))
+	_show_unlock_banner_anim()
+
+
+func _show_unlock_banner_anim() -> void:
+	_unlock_banner.visible = true
+	_unlock_banner.modulate.a = 1.0
+	if _unlock_banner_tween != null and _unlock_banner_tween.is_valid():
+		_unlock_banner_tween.kill()
+	_unlock_banner_tween = create_tween()
+	_unlock_banner_tween.tween_interval(4.8)
+	_unlock_banner_tween.tween_property(_unlock_banner, "modulate:a", 0.0, 0.35)
+	_unlock_banner_tween.tween_callback(func() -> void: _unlock_banner.visible = false)
+
+
 func _build_unlock_banner() -> void:
 	_unlock_banner = PanelContainer.new()
 	_unlock_banner.add_theme_stylebox_override(&"panel",
@@ -418,14 +522,7 @@ func _on_ko_level_up_banner(new_level: int, unlocked_toy_id: String) -> void:
 		_unlock_banner_title.text = "KO LEVEL %d! +25 BONUS COINS!" % new_level
 		_unlock_banner_btn.visible = false
 
-	_unlock_banner.visible = true
-	_unlock_banner.modulate.a = 1.0
-	if _unlock_banner_tween != null and _unlock_banner_tween.is_valid():
-		_unlock_banner_tween.kill()
-	_unlock_banner_tween = create_tween()
-	_unlock_banner_tween.tween_interval(4.5)
-	_unlock_banner_tween.tween_property(_unlock_banner, "modulate:a", 0.0, 0.35)
-	_unlock_banner_tween.tween_callback(func() -> void: _unlock_banner.visible = false)
+	_show_unlock_banner_anim()
 
 
 func _on_ko_progress_changed(current: float, max_val: float, level: int) -> void:
@@ -506,16 +603,16 @@ func _build_bottom_dock() -> void:
 	vbox.add_theme_constant_override(&"separation", 6)
 	_bottom_dock.add_child(vbox)
 
-	# Row 1: 4 Category Tabs
+	# Row 1: 5 Category Tabs (including Tab 5: Secret "???" Super-Weapons!)
 	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override(&"separation", 10)
+	tabs.add_theme_constant_override(&"separation", 8)
 	tabs.alignment = BoxContainer.ALIGNMENT_CENTER
 	vbox.add_child(tabs)
 
 	_tab_buttons.clear()
-	for i in range(4):
+	for i in range(GameData.TAB_ICONS.size()):
 		var tb := Button.new()
-		tb.custom_minimum_size = Vector2(76, 52)
+		tb.custom_minimum_size = Vector2(64, 52)
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.icon = load(GameData.TAB_ICONS[i])
 		tb.expand_icon = true
@@ -559,14 +656,15 @@ func _refresh_toy_buttons() -> void:
 	for t in list:
 		var tid: String = t["id"]
 		var unlocked := SaveManager.is_toy_unlocked(tid)
+		var is_secret := bool(t.get("secret", false))
 		var is_sel := (tid == _selected_toy)
 
 		var btn := Button.new()
 		btn.custom_minimum_size = Vector2(96, 102)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		var bg := Color(0.42, 0.88, 1.0, 1.0) if is_sel else (Color(0.98, 0.98, 1.0, 1.0) if unlocked else Color(0.84, 0.82, 0.88, 0.95))
-		var border := Color(1.0, 0.45, 0.12, 1.0) if is_sel else Color(0.26, 0.20, 0.34, 0.85)
+		var bg := Color(0.42, 0.88, 1.0, 1.0) if is_sel else (Color(0.98, 0.98, 1.0, 1.0) if unlocked else (Color(0.24, 0.18, 0.36, 0.96) if is_secret else Color(0.84, 0.82, 0.88, 0.95)))
+		var border := Color(1.0, 0.45, 0.12, 1.0) if is_sel else (Color(1.0, 0.80, 0.24, 0.95) if (is_secret and not unlocked) else Color(0.26, 0.20, 0.34, 0.85))
 		_style_icon_button(btn, bg, border, 20, 5 if is_sel else 4)
 
 		var vb := VBoxContainer.new()
@@ -577,13 +675,13 @@ func _refresh_toy_buttons() -> void:
 		btn.add_child(vb)
 
 		var ico := TextureRect.new()
-		ico.texture = load(String(t["icon"]))
+		ico.texture = load("res://assets/icons/icon_mystery.png") if (is_secret and not unlocked) else load(String(t["icon"]))
 		ico.custom_minimum_size = Vector2(68, 66)
 		ico.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		ico.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		if not unlocked:
+		if not unlocked and not is_secret:
 			ico.modulate = Color(0.62, 0.62, 0.70, 0.88)
 		vb.add_child(ico)
 
@@ -597,6 +695,16 @@ func _refresh_toy_buttons() -> void:
 			nlbl.add_theme_color_override(&"font_color", Color(0.18, 0.12, 0.26))
 			nlbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			vb.add_child(nlbl)
+		elif is_secret:
+			var slbl := Label.new()
+			slbl.text = "???"
+			slbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			if _font != null:
+				slbl.add_theme_font_override(&"font", _font)
+			slbl.add_theme_font_size_override(&"font_size", 20)
+			slbl.add_theme_color_override(&"font_color", Color(1.0, 0.88, 0.28))
+			slbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			vb.add_child(slbl)
 		else:
 			var badge := HBoxContainer.new()
 			badge.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -626,11 +734,15 @@ func _refresh_toy_buttons() -> void:
 func _on_toy_pressed(tid: String) -> void:
 	var info := GameData.get_toy(tid)
 	if not SaveManager.is_toy_unlocked(tid):
+		if bool(info.get("secret", false)):
+			AudioManager.play_sfx("thud_soft", -4.0, 60)
+			_show_hint("SECRET WEAPON! Complete GOAL missions at the top to unlock!")
+			return
 		if SaveManager.try_unlock_toy(tid):
 			AudioManager.play_sfx("unlock", 0.0, 60)
 		else:
 			AudioManager.play_sfx("thud_soft", -4.0, 60)
-			_show_hint("Fill the KO Bar or earn %d coins to unlock!" % int(info["cost"]))
+			_show_hint("Complete GOALS, fill KO Bar, or earn %d coins!" % int(info["cost"]))
 			return
 
 	AudioManager.play_sfx("ui_pop", -2.0, 40)
@@ -874,9 +986,9 @@ func _open_settings_modal() -> void:
 
 	var reset_btn := Button.new()
 	reset_btn.text = "Reset Room & Buddy"
-	reset_btn.custom_minimum_size = Vector2(0, 62)
+	reset_btn.custom_minimum_size = Vector2(0, 58)
 	_style_icon_button(reset_btn, Color(0.38, 0.78, 1.0), Color(0.12, 0.36, 0.62), 18)
-	reset_btn.add_theme_font_size_override(&"font_size", 24)
+	reset_btn.add_theme_font_size_override(&"font_size", 22)
 	reset_btn.add_theme_color_override(&"font_color", Color.WHITE)
 	reset_btn.pressed.connect(func() -> void:
 		AudioManager.play_sfx("ui_pop", -1.0, 40)
@@ -884,6 +996,24 @@ func _open_settings_modal() -> void:
 		_close_modal()
 	)
 	_modal_content.add_child(reset_btn)
+
+	var fresh_btn := Button.new()
+	fresh_btn.text = "New Game (Reset Unlocks & Missions)"
+	fresh_btn.custom_minimum_size = Vector2(0, 56)
+	_style_icon_button(fresh_btn, Color(0.95, 0.48, 0.42), Color(0.58, 0.16, 0.14), 18)
+	fresh_btn.add_theme_font_size_override(&"font_size", 20)
+	fresh_btn.add_theme_color_override(&"font_color", Color.WHITE)
+	fresh_btn.pressed.connect(func() -> void:
+		AudioManager.play_sfx("ui_pop", -1.0, 40)
+		SaveManager.reset_progression()
+		_selected_toy = "grab"
+		toy_selected.emit("grab")
+		_select_tab(0)
+		_update_grab_visual()
+		reset_room_requested.emit()
+		_close_modal()
+	)
+	_modal_content.add_child(fresh_btn)
 
 	var parent_box := VBoxContainer.new()
 	parent_box.add_theme_constant_override(&"separation", 6)

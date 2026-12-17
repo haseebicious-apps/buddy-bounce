@@ -13,6 +13,7 @@ var _decals: Array[Sprite2D] = []
 var _tex_paint_1: Texture2D
 var _tex_paint_2: Texture2D
 var _tex_cream: Texture2D
+var _tex_scorch: Texture2D
 var _tex_cloud: Texture2D
 var _tex_bubble: Texture2D
 var _tex_sparkle: Texture2D
@@ -24,6 +25,7 @@ func _ready() -> void:
 	_tex_paint_1 = load("res://assets/sprites/toys/paint_splat_1.png")
 	_tex_paint_2 = load("res://assets/sprites/toys/paint_splat_2.png")
 	_tex_cream = load("res://assets/sprites/toys/cream_splat.png")
+	_tex_scorch = load("res://assets/sprites/toys/scorch_mark.png")
 	_tex_cloud = load("res://assets/sprites/toys/shower_cloud.png")
 	_tex_bubble = load("res://assets/sprites/toys/soap_bubble.png")
 	_tex_sparkle = load("res://assets/sprites/toys/sparkle.png")
@@ -77,9 +79,20 @@ func add_cream_splat(world_pos: Vector2) -> void:
 	sp.texture = _tex_cream
 	sp.position = world_pos
 	sp.rotation = randf_range(-0.35, 0.35)
-	var sc := randf_range(0.55, 0.78)
+	var sc := randf_range(0.62, 0.88)
 	sp.scale = Vector2(sc, sc)
-	sp.modulate = Color(1.0, 1.0, 1.0, 0.92)
+	sp.modulate = Color(1.0, 1.0, 1.0, 0.94)
+	_append_decal(sp)
+
+
+func add_scorch_mark(world_pos: Vector2, scale_mult: float = 1.25) -> void:
+	var sp := Sprite2D.new()
+	sp.texture = _tex_scorch
+	sp.position = world_pos
+	sp.rotation = randf() * TAU
+	var sc := randf_range(0.95, 1.35) * scale_mult
+	sp.scale = Vector2(sc, sc)
+	sp.modulate = Color(1.0, 1.0, 1.0, 0.85)
 	_append_decal(sp)
 
 
