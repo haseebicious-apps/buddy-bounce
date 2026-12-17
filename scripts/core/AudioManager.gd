@@ -2,7 +2,22 @@ extends Node
 
 ## AudioStreamRandomizer SFX pool + Dedicated Cartoon Spoken Voice Player + Seamless BGM.
 
+signal voice_spoken(caption: String)
+
 const POOL_SIZE := 14
+
+const VOICE_CAPTIONS: Dictionary = {
+	"hurt": ["Ouch! That hurt!", "Ow! Watch it!", "Oh my gosh! Why?!", "Ow! My butt!", "Hey! Not the face!", "Yowza! Quit it!"],
+	"big_hurt": ["WHOA! Mommy!", "Oh no! I'm flying!", "My head is spinning!", "Ahhh! Too hard!"],
+	"grab": ["Hey! Put me down!", "Whoa, don't drop me!", "Hey! Let go!"],
+	"tickle": ["Hehehe! That tickles!", "Hahaha! Stop!", "Teeheehee!"],
+	"splat": ["Ew! In my eyes!", "I just took a bath!"],
+	"zap": ["BZZZT! My hair!", "Whoa, shocking!"],
+	"freeze": ["Brrr! Popsicle!"],
+	"machine_chipper": ["Wait! Not the chipper!"],
+	"machine_mixer": ["Weeee! So dizzy!"],
+	"ko": ["Okay, you win!", "Whoa! New toy time!"],
+}
 
 var _players: Array[AudioStreamPlayer] = []
 var _pool_cursor: int = 0
@@ -185,6 +200,9 @@ func play_voice(category: String, interrupt: bool = false, min_gap_ms: int = 650
 	_voice_player.stream = arr[idx]
 	_voice_player.pitch_scale = randf_range(1.06, 1.18) # Extra playful cartoon energy!
 	_voice_player.play()
+	if VOICE_CAPTIONS.has(category):
+		var caps: Array = VOICE_CAPTIONS[category]
+		voice_spoken.emit(String(caps[idx % caps.size()]))
 
 
 func play_sfx(key: String, volume_db: float = 0.0, min_gap_ms: int = 35) -> void:

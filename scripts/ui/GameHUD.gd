@@ -17,7 +17,14 @@ var _top_bar: PanelContainer
 var _ko_panel: PanelContainer
 var _ko_bar: ProgressBar
 var _ko_level_lbl: Label
+var _ko_next_lbl: Label
 var _ko_next_icon: TextureRect
+var _unlock_banner: PanelContainer
+var _unlock_banner_icon: TextureRect
+var _unlock_banner_title: Label
+var _unlock_banner_btn: Button
+var _unlock_banner_toy_id: String = ""
+var _unlock_banner_tween: Tween
 var _bottom_dock: PanelContainer
 var _grab_btn: Button
 var _hint_panel: PanelContainer
@@ -64,6 +71,7 @@ func _ready() -> void:
 	_build_bottom_dock()
 	_build_grab_hand_button()
 	_build_hint_toast()
+	_build_unlock_banner()
 	_build_fps_label()
 	_build_modal_shell()
 
@@ -71,6 +79,7 @@ func _ready() -> void:
 	SaveManager.unlock_changed.connect(_refresh_all_unlocks)
 	SaveManager.prefs_changed.connect(_sync_fps_visibility)
 	SaveManager.ko_progress_changed.connect(_on_ko_progress_changed)
+	SaveManager.ko_level_up.connect(_on_ko_level_up_banner)
 
 	_on_coins_changed(SaveManager.coins)
 	_on_ko_progress_changed(SaveManager.ko_progress, SaveManager.get_ko_max(), SaveManager.ko_level)
@@ -100,6 +109,8 @@ func is_point_over_hud(screen_pos: Vector2) -> bool:
 	if _bottom_dock != null and _bottom_dock.get_global_rect().grow(6.0).has_point(screen_pos):
 		return true
 	if _grab_btn != null and _grab_btn.get_global_rect().grow(8.0).has_point(screen_pos):
+		return true
+	if _unlock_banner != null and _unlock_banner.visible and _unlock_banner.get_global_rect().grow(6.0).has_point(screen_pos):
 		return true
 	return false
 
@@ -134,10 +145,16 @@ func refresh_safe_layout() -> void:
 	_top_bar.size = Vector2(top_w, top_h)
 
 	# KO Progress Bar slim strip cleanly centered right under top bar
-	var ko_w := minf(top_w, 560.0)
-	var ko_h := 48.0
+	var ko_w := minf(top_w, 640.0)
+	var ko_h := 50.0
 	_ko_panel.position = Vector2((vp_size.x - ko_w) * 0.5, top_pad + top_h + 6.0)
 	_ko_panel.size = Vector2(ko_w, ko_h)
+
+	if _unlock_banner != null:
+		var ub_w := minf(usable_w - 28.0, 560.0)
+		var ub_h := 124.0
+		_unlock_banner.size = Vector2(ub_w, ub_h)
+		_unlock_banner.position = Vector2((vp_size.x - ub_w) * 0.5, _ko_panel.position.y + ko_h + 12.0)
 
 	# Bottom Dock + Dedicated Big Circular Grab Hand Button!
 	var grab_sz := 116.0 if is_landscape else 108.0
@@ -306,6 +323,14 @@ func _build_ko_bar() -> void:
 	_ko_bar.add_theme_stylebox_override(&"fill", fill_sb)
 	h.add_child(_ko_bar)
 
+	_ko_next_lbl = Label.new()
+	_ko_next_lbl.text = "Next: Chipper"
+	if _font != null:
+		_ko_next_lbl.add_theme_font_override(&"font", _font)
+	_ko_next_lbl.add_theme_font_size_override(&"font_size", 18)
+	_ko_next_lbl.add_theme_color_override(&"font_color", Color(0.95, 0.96, 1.0))
+	h.add_child(_ko_next_lbl)
+
 	_ko_next_icon = TextureRect.new()
 	_ko_next_icon.custom_minimum_size = Vector2(36, 36)
 	_ko_next_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -321,8 +346,86 @@ func _update_next_unlock_icon() -> void:
 		if not SaveManager.is_toy_unlocked(tid):
 			var info := GameData.get_toy(tid)
 			_ko_next_icon.texture = load(String(info["icon"]))
+			if _ko_next_lbl != null:
+				_ko_next_lbl.text = "Next: %s" % String(info["name"])
 			return
 	_ko_next_icon.texture = load("res://assets/sprites/toys/coin.png")
+	if _ko_next_lbl != null:
+		_ko_next_lbl.text = "+25c Bonus"
+
+
+func _build_unlock_banner() -> void:
+	_unlock_banner = PanelContainer.new()
+	_unlock_banner.add_theme_stylebox_override(&"panel",
+		_make_panel_style(Color(1.0, 0.96, 0.78, 0.98), Color(1.0, 0.52, 0.08, 1.0), 26, 5))
+	_unlock_banner.visible = false
+	_root.add_child(_unlock_banner)
+
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override(&"separation", 12)
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	_unlock_banner.add_child(h)
+
+	_unlock_banner_icon = TextureRect.new()
+	_unlock_banner_icon.custom_minimum_size = Vector2(86, 86)
+	_unlock_banner_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_unlock_banner_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	h.add_child(_unlock_banner_icon)
+
+	var mid := VBoxContainer.new()
+	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_child(mid)
+
+	_unlock_banner_title = Label.new()
+	_unlock_banner_title.text = "NEW TOY UNLOCKED!"
+	_unlock_banner_title.autowrap_mode = TextServer.AUTOWRAP_WORD
+	if _font != null:
+		_unlock_banner_title.add_theme_font_override(&"font", _font)
+	_unlock_banner_title.add_theme_font_size_override(&"font_size", 24)
+	_unlock_banner_title.add_theme_color_override(&"font_color", Color(0.24, 0.12, 0.06))
+	mid.add_child(_unlock_banner_title)
+
+	_unlock_banner_btn = Button.new()
+	_unlock_banner_btn.text = "USE NOW!"
+	_unlock_banner_btn.custom_minimum_size = Vector2(138, 68)
+	_style_icon_button(_unlock_banner_btn, Color(0.26, 0.84, 0.42), Color(0.08, 0.48, 0.20), 20, 4)
+	_unlock_banner_btn.add_theme_font_size_override(&"font_size", 22)
+	_unlock_banner_btn.add_theme_color_override(&"font_color", Color.WHITE)
+	_unlock_banner_btn.pressed.connect(func() -> void:
+		_unlock_banner.visible = false
+		if _unlock_banner_toy_id != "":
+			var info := GameData.get_toy(_unlock_banner_toy_id)
+			_select_tab(int(info["tab"]))
+			_on_toy_pressed(_unlock_banner_toy_id)
+	)
+	h.add_child(_unlock_banner_btn)
+
+
+func _on_ko_level_up_banner(new_level: int, unlocked_toy_id: String) -> void:
+	if _unlock_banner == null:
+		return
+	_unlock_banner_toy_id = unlocked_toy_id
+	if unlocked_toy_id != "":
+		var info := GameData.get_toy(unlocked_toy_id)
+		_unlock_banner_icon.texture = load(String(info["icon"]))
+		_unlock_banner_title.text = "LV %d UNLOCKED: %s!" % [new_level, String(info["name"]).to_upper()]
+		_unlock_banner_btn.visible = true
+		# Auto-switch bottom dock to the newly unlocked tab so the kid immediately sees it!
+		_select_tab(int(info["tab"]))
+	else:
+		_unlock_banner_icon.texture = load("res://assets/sprites/toys/coin.png")
+		_unlock_banner_title.text = "KO LEVEL %d! +25 BONUS COINS!" % new_level
+		_unlock_banner_btn.visible = false
+
+	_unlock_banner.visible = true
+	_unlock_banner.modulate.a = 1.0
+	if _unlock_banner_tween != null and _unlock_banner_tween.is_valid():
+		_unlock_banner_tween.kill()
+	_unlock_banner_tween = create_tween()
+	_unlock_banner_tween.tween_interval(4.5)
+	_unlock_banner_tween.tween_property(_unlock_banner, "modulate:a", 0.0, 0.35)
+	_unlock_banner_tween.tween_callback(func() -> void: _unlock_banner.visible = false)
 
 
 func _on_ko_progress_changed(current: float, max_val: float, level: int) -> void:

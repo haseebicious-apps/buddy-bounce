@@ -54,14 +54,24 @@ var _room_rect: Rect2 = Rect2(0, 0, 720, 1280)
 var _gravity_scale_env: float = 1.0
 var _zero_g: bool = false
 var _impact_grace_timer: float = 0.75
+var _floor_shadow: Sprite2D
+var _depth_scale: float = 1.0
+var _speech_panel: PanelContainer
+var _speech_label: Label
+var _speech_tween: Tween
+var _font: Font
 
 
 func _ready() -> void:
 	_base_shader = load("res://shaders/buddy_juice.gdshader") as Shader
+	_font = load("res://assets/fonts/Outfit-Bold.ttf") as Font
 	_preload_head_textures()
+	_build_floor_shadow()
 	_build_ragdoll(Vector2(360, 520))
+	_build_speech_bubble()
 	apply_outfit(SaveManager.selected_outfit)
 	SaveManager.outfit_changed.connect(apply_outfit)
+	AudioManager.voice_spoken.connect(_on_voice_spoken)
 
 
 func _preload_head_textures() -> void:
@@ -119,6 +129,7 @@ func _make_limb(l_name: String, pos: Vector2, limb_mass: float, tex_path: String
 		sp.material = sm
 	b.add_child(sp)
 	b.sprite = sp
+	b.set_meta("base_scale", sprite_scale)
 
 	add_child(b)
 	b.impact_occurred.connect(_on_limb_impact)
@@ -315,6 +326,7 @@ func _physics_process(delta: float) -> void:
 	_process_elemental_states(delta)
 	_process_watchdog()
 	_process_expressions(delta)
+	_process_depth_perspective(delta)
 
 
 func _process_grabs(delta: float) -> void:
@@ -383,12 +395,13 @@ func _process_posture_recovery(delta: float) -> void:
 			head.apply_central_force(Vector2(0.0, -head.mass * 680.0) * calm)
 			torso.apply_central_force(Vector2(0.0, -torso.mass * 320.0) * calm)
 
-	# Subtle cozy breathing idle animation when resting
+	# Subtle cozy breathing idle animation when resting (respects 2.5D depth scale!)
+	var base_ts := Vector2(0.58, 0.58) * _depth_scale
 	if speed < 55.0 and expression == ExpressionState.IDLE:
 		var breath := sin(Time.get_ticks_msec() * 0.004) * 0.022
-		torso.sprite.scale = Vector2(0.58 * (1.0 + breath), 0.58 * (1.0 - breath))
+		torso.sprite.scale = Vector2(base_ts.x * (1.0 + breath), base_ts.y * (1.0 - breath))
 	else:
-		torso.sprite.scale = torso.sprite.scale.lerp(Vector2(0.58, 0.58), clampf(delta * 10.0, 0.0, 1.0))
+		torso.sprite.scale = torso.sprite.scale.lerp(base_ts, clampf(delta * 10.0, 0.0, 1.0))
 
 
 func _process_elemental_states(delta: float) -> void:
@@ -716,6 +729,107 @@ func launch_from_position(pos: Vector2, vel: Vector2) -> void:
 		limb.linear_velocity = vel + Vector2(randf_range(-110, 110), randf_range(-110, 110))
 		limb.angular_velocity = randf_range(-16.0, 16.0)
 	set_expression(ExpressionState.DIZZY, 2.2)
+
+
+func _build_floor_shadow() -> void:
+	_floor_shadow = Sprite2D.new()
+	_floor_shadow.texture = load("res://assets/sprites/toys/floor_shadow.png")
+	_floor_shadow.z_index = 3
+	_floor_shadow.modulate = Color(1, 1, 1, 0.72)
+	add_child(_floor_shadow)
+
+
+func _build_speech_bubble() -> void:
+	_speech_panel = PanelContainer.new()
+	_speech_panel.z_index = 48
+	_speech_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_speech_panel.visible = false
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(1.0, 0.99, 0.94, 0.96)
+	sb.border_color = Color(0.18, 0.12, 0.24, 1.0)
+	sb.set_border_width_all(4)
+	sb.set_corner_radius_all(20)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	sb.shadow_color = Color(0.10, 0.06, 0.18, 0.25)
+	sb.shadow_size = 6
+	sb.shadow_offset = Vector2(0, 3)
+	_speech_panel.add_theme_stylebox_override(&"panel", sb)
+
+	_speech_label = Label.new()
+	_speech_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if _font != null:
+		_speech_label.add_theme_font_override(&"font", _font)
+	_speech_label.add_theme_font_size_override(&"font_size", 24)
+	_speech_label.add_theme_color_override(&"font_color", Color(0.18, 0.11, 0.24))
+	_speech_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_speech_panel.add_child(_speech_label)
+	add_child(_speech_panel)
+
+
+func _on_voice_spoken(caption: String) -> void:
+	if _speech_panel == null or _speech_label == null or caption == "":
+		return
+	_speech_label.text = caption
+	_speech_panel.visible = true
+	_speech_panel.modulate.a = 1.0
+	_speech_panel.reset_size()
+	if _speech_tween != null and _speech_tween.is_valid():
+		_speech_tween.kill()
+	_speech_tween = create_tween()
+	_speech_tween.tween_interval(1.15)
+	_speech_tween.tween_property(_speech_panel, "modulate:a", 0.0, 0.30)
+	_speech_tween.tween_callback(func() -> void: _speech_panel.visible = false)
+
+
+func _process_depth_perspective(delta: float) -> void:
+	if torso == null:
+		return
+	# True 2.5D depth: further back (higher Y) = slightly smaller (0.82x),
+	# closer to front/lower floor = larger (1.18x) so Buddy feels genuinely 3D!
+	var norm_y := clampf((torso.global_position.y - _room_rect.position.y) / maxf(1.0, _room_rect.size.y), 0.0, 1.0)
+	var target_s := lerpf(0.82, 1.18, norm_y)
+	_depth_scale = lerpf(_depth_scale, target_s, clampf(delta * 10.0, 0.0, 1.0))
+
+	var shade := lerpf(0.92, 1.02, norm_y)
+	var tint := Color(shade, shade, shade, 1.0)
+	for limb: BuddyLimb in limbs.values():
+		if limb.sprite != null:
+			var bscale: Vector2 = limb.get_meta("base_scale")
+			if limb != torso:
+				limb.sprite.scale = bscale * _depth_scale
+			limb.sprite.modulate = tint
+
+	# Scale live eyes, outfits, ice cube & bubble proportionally
+	if _pupil_l != null:
+		_pupil_l.scale = Vector2(0.30, 0.30) * _depth_scale
+	if _pupil_r != null:
+		_pupil_r.scale = Vector2(0.30, 0.30) * _depth_scale
+	if _outfit_head_layer != null:
+		_outfit_head_layer.scale = Vector2(1.26, 1.26) * _depth_scale
+	if _outfit_torso_layer != null:
+		_outfit_torso_layer.scale = Vector2(1.26, 1.26) * _depth_scale
+
+	# Update live 3D ground contact shadow on floor!
+	if _floor_shadow != null:
+		_floor_shadow.visible = visible
+		var floor_y := _room_rect.position.y + _room_rect.size.y
+		var height_above := maxf(0.0, floor_y - pelvis.global_position.y)
+		var air_t := clampf(height_above / 750.0, 0.0, 1.0)
+		_floor_shadow.position = Vector2(torso.global_position.x, floor_y - 10.0)
+		var sh_scale := lerpf(1.48, 0.52, air_t) * _depth_scale
+		_floor_shadow.scale = Vector2(sh_scale, sh_scale * 0.72)
+		_floor_shadow.modulate.a = lerpf(0.76, 0.16, air_t)
+
+	# Keep speech bubble floating cleanly above Buddy's head (inside screen bounds!)
+	if _speech_panel != null and _speech_panel.visible:
+		var anchor := head.global_position + Vector2(0, -108.0 * _depth_scale) if visible else torso.global_position + Vector2(0, -140.0)
+		var sz := _speech_panel.size
+		var bx := clampf(anchor.x - sz.x * 0.5, _room_rect.position.x + 16.0, _room_rect.position.x + _room_rect.size.x - sz.x - 16.0)
+		var by := clampf(anchor.y - sz.y, _room_rect.position.y + 12.0, _room_rect.position.y + _room_rect.size.y - sz.y - 20.0)
+		_speech_panel.position = Vector2(bx, by)
 
 
 func set_in_machine(in_machine: bool) -> void:
