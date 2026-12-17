@@ -1,0 +1,23 @@
+# Godot 4 cache & local editor files
+.godot/
+.import/
+*.translation
+export_credentials.cfg
+
+# Build outputs & signing secrets
+builds/
+*.apk
+*.aab
+*.idsig
+*.p12
+*.jks
+*.keystore
+
+# Temporary Blender / Python / OS caches
+*.blend1
+*.blend2
+*.tmp
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

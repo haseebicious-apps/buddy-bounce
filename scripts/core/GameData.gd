@@ -1,0 +1,122 @@
+extends Node
+
+## Static catalog of all 16 toys (4 tabs), 4 room themes, and 8 outfits.
+
+const LAYER_WALLS := 1
+const LAYER_RAGDOLL := 2
+const LAYER_TOYS := 4
+const LAYER_ZONES := 8
+
+const TOYS: Array[Dictionary] = [
+	# Tab 0 — Hands & Fun (All 4 free!)
+	{"id": "grab", "tab": 0, "name": "Grab & Fling", "icon": "res://assets/icons/toy_01.png", "cost": 0, "mode": "grab"},
+	{"id": "feather", "tab": 0, "name": "Tickle Feather", "icon": "res://assets/icons/toy_02.png", "cost": 0, "mode": "feather"},
+	{"id": "glove", "tab": 0, "name": "Spring Glove", "icon": "res://assets/icons/toy_03.png", "cost": 0, "mode": "glove"},
+	{"id": "trampoline", "tab": 0, "name": "Trampoline", "icon": "res://assets/icons/toy_04.png", "cost": 0, "mode": "trampoline"},
+	# Tab 1 — Launchers & Splats (All 4 free! 8 total free from second 1)
+	{"id": "paintball", "tab": 1, "name": "Paintball", "icon": "res://assets/icons/toy_05.png", "cost": 0, "mode": "paintball"},
+	{"id": "pie", "tab": 1, "name": "Cream Pie", "icon": "res://assets/icons/toy_06.png", "cost": 0, "mode": "pie"},
+	{"id": "balloon", "tab": 1, "name": "Water Balloon", "icon": "res://assets/icons/toy_07.png", "cost": 0, "mode": "balloon"},
+	{"id": "confetti", "tab": 1, "name": "Confetti Cannon", "icon": "res://assets/icons/toy_08.png", "cost": 0, "mode": "confetti"},
+	# Tab 2 — Crazy Physics Toys (30 - 80 coins)
+	{"id": "balls", "tab": 2, "name": "Balls & Ducks", "icon": "res://assets/icons/toy_09.png", "cost": 30, "mode": "balls"},
+	{"id": "fan", "tab": 2, "name": "Turbo Fan", "icon": "res://assets/icons/toy_10.png", "cost": 45, "mode": "fan"},
+	{"id": "magnet", "tab": 2, "name": "Gravity Vortex", "icon": "res://assets/icons/toy_11.png", "cost": 60, "mode": "magnet"},
+	{"id": "zerog", "tab": 2, "name": "Zero-G Switch", "icon": "res://assets/icons/toy_12.png", "cost": 75, "mode": "zerog"},
+	# Tab 3 — Elemental Magic (50 - 120 coins)
+	{"id": "freeze", "tab": 3, "name": "Freeze Ray", "icon": "res://assets/icons/toy_13.png", "cost": 50, "mode": "freeze"},
+	{"id": "bubble", "tab": 3, "name": "Soap Bubble", "icon": "res://assets/icons/toy_14.png", "cost": 70, "mode": "bubble"},
+	{"id": "bomb", "tab": 3, "name": "Popcorn Bomb", "icon": "res://assets/icons/toy_15.png", "cost": 95, "mode": "bomb"},
+	{"id": "anvil", "tab": 3, "name": "Plush Anvil", "icon": "res://assets/icons/toy_16.png", "cost": 120, "mode": "anvil"},
+]
+
+const TAB_ICONS: Array[String] = [
+	"res://assets/icons/tab_1.png",
+	"res://assets/icons/tab_2.png",
+	"res://assets/icons/tab_3.png",
+	"res://assets/icons/tab_4.png",
+]
+
+const ROOMS: Array[Dictionary] = [
+	{
+		"id": "playroom",
+		"name": "Sunny Playroom",
+		"bg": "res://assets/sprites/rooms/room_playroom.png",
+		"gravity_scale": 1.0,
+		"floor_friction": 0.55,
+		"floor_bounce": 0.35,
+		"tint": Color(1.0, 0.96, 0.88),
+	},
+	{
+		"id": "space",
+		"name": "Space Station",
+		"bg": "res://assets/sprites/rooms/room_space.png",
+		"gravity_scale": 0.58,
+		"floor_friction": 0.45,
+		"floor_bounce": 0.48,
+		"tint": Color(0.24, 0.36, 0.62),
+	},
+	{
+		"id": "park",
+		"name": "Backyard Park",
+		"bg": "res://assets/sprites/rooms/room_park.png",
+		"gravity_scale": 1.0,
+		"floor_friction": 0.62,
+		"floor_bounce": 0.52,
+		"tint": Color(0.45, 0.82, 0.98),
+	},
+	{
+		"id": "candy",
+		"name": "Candy Ice Castle",
+		"bg": "res://assets/sprites/rooms/room_candy.png",
+		"gravity_scale": 1.0,
+		"floor_friction": 0.08,
+		"floor_bounce": 0.42,
+		"tint": Color(0.92, 0.85, 1.0),
+	},
+]
+
+const OUTFITS: Array[Dictionary] = [
+	{"id": "default", "name": "Cozy Buddy", "icon": "res://assets/sprites/buddy/head_laughing.png", "cost": 0},
+	{"id": "pirate", "name": "Pirate Hat", "icon": "res://assets/sprites/outfits/pirate_hat.png", "cost": 0},
+	{"id": "crown", "name": "Royal Crown", "icon": "res://assets/sprites/outfits/crown.png", "cost": 0},
+	{"id": "astronaut", "name": "Astronaut", "icon": "res://assets/sprites/outfits/astronaut_helmet.png", "cost": 40},
+	{"id": "superhero", "name": "Superhero", "icon": "res://assets/sprites/outfits/superhero_mask.png", "cost": 55},
+	{"id": "dino", "name": "Dino Hoodie", "icon": "res://assets/sprites/outfits/dino_hoodie.png", "cost": 70},
+	{"id": "clown", "name": "Silly Clown", "icon": "res://assets/sprites/outfits/clown_wig.png", "cost": 85},
+	{"id": "beanie", "name": "Cozy Beanie", "icon": "res://assets/sprites/outfits/winter_beanie.png", "cost": 45},
+]
+
+const PAINT_COLORS: Array[Color] = [
+	Color(1.0, 0.28, 0.46),
+	Color(0.20, 0.78, 1.0),
+	Color(1.0, 0.80, 0.16),
+	Color(0.36, 0.88, 0.42),
+	Color(0.72, 0.36, 1.0),
+	Color(1.0, 0.50, 0.18),
+]
+
+func get_toy(toy_id: String) -> Dictionary:
+	for t in TOYS:
+		if t["id"] == toy_id:
+			return t
+	return TOYS[0]
+
+func get_toys_for_tab(tab_idx: int) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for t in TOYS:
+		if int(t["tab"]) == tab_idx:
+			out.append(t)
+	return out
+
+func get_room(room_id: String) -> Dictionary:
+	for r in ROOMS:
+		if r["id"] == room_id:
+			return r
+	return ROOMS[0]
+
+func get_outfit(outfit_id: String) -> Dictionary:
+	for o in OUTFITS:
+		if o["id"] == outfit_id:
+			return o
+	return OUTFITS[0]

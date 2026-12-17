@@ -1,0 +1,65 @@
+; Engine configuration file.
+; Best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
+config_version=5
+
+[application]
+
+config/name="Buddy Bounce"
+config/description="Kid-safe, zero-ad, 100% offline 2D physics ragdoll toy sandbox."
+config/version="1.0.0"
+run/main_scene="res://scenes/Main.tscn"
+config/features=PackedStringArray("4.7", "Mobile")
+boot_splash/bg_color=Color(0.22, 0.72, 0.98, 1)
+boot_splash/image="res://assets/icons/app_icon.png"
+config/icon="res://assets/icons/app_icon.png"
+
+[audio]
+
+buses/default_bus_layout="res://default_bus_layout.tres"
+
+[autoload]
+
+GameData="*res://scripts/core/GameData.gd"
+SaveManager="*res://scripts/core/SaveManager.gd"
+AudioManager="*res://scripts/core/AudioManager.gd"
+
+[display]
+
+window/size/viewport_width=720
+window/size/viewport_height=1280
+window/size/resizable=true
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=6
+window/vsync/vsync_mode=1
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=true
+
+[layer_names]
+
+2d_physics/layer_1="Walls"
+2d_physics/layer_2="Ragdoll"
+2d_physics/layer_3="Toys"
+2d_physics/layer_4="Zones"
+
+[physics]
+
+common/physics_ticks_per_second=60
+common/physics_jitter_fix=0.5
+common/physics_interpolation=true
+2d/default_gravity=980.0
+
+[rendering]
+
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+textures/vram_compression/import_etc2_astc=true
+environment/defaults/default_clear_color=Color(0.95, 0.93, 0.86, 1)
