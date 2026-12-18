@@ -52,29 +52,28 @@ jobs:
           distribution: "temurin"
           java-version: "21"
 
-      - name: Validate signing secrets and decode PKCS12 keystore (fail-fast)
+      - name: Validate signing secrets and decode keystore (fail-fast)
         shell: bash
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 || secrets.SIGNING_KEY_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.SIGNING_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           for var in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
             if [[ -z "${!var:-}" ]]; then
-              echo "::error::Missing required secret: ${var}"
+              echo "::error::Missing required secret: ${var} (also checked SIGNING_* org secrets)"
               exit 1
             fi
           done
 
-          KEYSTORE_PATH="${RUNNER_TEMP}/release.p12"
-          echo "${KEYSTORE_BASE64}" | tr -d '\n\r ' | base64 --decode > "${KEYSTORE_PATH}"
+          KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
+          printf '%s' "${KEYSTORE_BASE64}" | tr -d '\n\r ' | base64 --decode > "${KEYSTORE_PATH}"
           chmod 600 "${KEYSTORE_PATH}"
 
-          echo "Validating PKCS12 keystore and alias '${KEY_ALIAS}'..."
+          echo "Validating keystore and alias '${KEY_ALIAS}'..."
           keytool -list \
-            -storetype PKCS12 \
             -keystore "${KEYSTORE_PATH}" \
             -storepass:env KEYSTORE_PASSWORD \
             -alias "${KEY_ALIAS}" > /dev/null
@@ -118,11 +117,11 @@ jobs:
         env:
           VERSION_NAME: ${{ steps.ver.outputs.version }}
           VERSION_CODE: ${{ steps.ver.outputs.version_code }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.SIGNING_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          KEYSTORE_PATH="${RUNNER_TEMP}/release.p12"
+          KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
           ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           mkdir -p "${HOME}/.config/godot"
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/java_sdk_path = "%s"\nexport/android/android_sdk_path = "%s"\n' \
@@ -138,9 +137,9 @@ jobs:
       - name: Import resources and export signed ARM64 release APK
         shell: bash
         env:
-          GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ runner.temp }}/release.p12
-          GODOT_ANDROID_KEYSTORE_RELEASE_USER: ${{ secrets.KEY_ALIAS }}
-          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ runner.temp }}/release.keystore
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: ${{ secrets.KEY_ALIAS || secrets.SIGNING_KEY_ALIAS }}
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.SIGNING_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           GODOT_BIN="${RUNNER_TEMP}/godot-bin/Godot_v${GODOT_VERSION}_linux.x86_64"
@@ -183,4 +182,4 @@ jobs:
         if: always()
         shell: bash
         run: |
-          rm -f "${RUNNER_TEMP}/release.p12"
+          rm -f "${RUNNER_TEMP}/release.keystore" "${RUNNER_TEMP}/release.p12"
