@@ -57,6 +57,12 @@ var _parent_hold_time: float = 0.0
 var _parent_bar: ProgressBar
 var _parent_btn: Button
 
+# In-App Self-Updater UI references
+var _upd_status_lbl: Label
+var _upd_bar: ProgressBar
+var _upd_action_btn: Button
+var _upd_settings_btn: Button
+
 var top_safe_inset: float = 156.0
 var bottom_safe_inset: float = 208.0
 
@@ -87,6 +93,12 @@ func _ready() -> void:
 	SaveManager.ko_level_up.connect(_on_ko_level_up_banner)
 	SaveManager.mission_updated.connect(_on_mission_updated)
 	SaveManager.mission_completed.connect(_on_mission_completed_banner)
+	UpdateManager.update_available.connect(_on_update_available)
+	UpdateManager.up_to_date.connect(_on_update_up_to_date)
+	UpdateManager.check_failed.connect(_on_update_check_failed)
+	UpdateManager.download_progress.connect(_on_update_download_progress)
+	UpdateManager.download_finished.connect(_on_update_download_finished)
+	UpdateManager.download_failed.connect(_on_update_download_failed)
 
 	_on_coins_changed(SaveManager.coins)
 	_on_ko_progress_changed(SaveManager.ko_progress, SaveManager.get_ko_max(), SaveManager.ko_level)
@@ -847,6 +859,10 @@ func _open_modal(title: String) -> void:
 	_parent_hold_time = 0.0
 	_parent_bar = null
 	_parent_btn = null
+	_upd_status_lbl = null
+	_upd_bar = null
+	_upd_action_btn = null
+	_upd_settings_btn = null
 	_modal_title.text = title
 	for c in _modal_content.get_children():
 		c.queue_free()
@@ -1015,6 +1031,20 @@ func _open_settings_modal() -> void:
 	)
 	_modal_content.add_child(fresh_btn)
 
+	_upd_settings_btn = Button.new()
+	_upd_settings_btn.text = "Check for Updates (v%s)" % UpdateManager.current_version
+	_upd_settings_btn.custom_minimum_size = Vector2(0, 56)
+	_style_icon_button(_upd_settings_btn, Color(0.32, 0.78, 0.48), Color(0.10, 0.46, 0.22), 18)
+	_upd_settings_btn.add_theme_font_size_override(&"font_size", 21)
+	_upd_settings_btn.add_theme_color_override(&"font_color", Color.WHITE)
+	_upd_settings_btn.pressed.connect(func() -> void:
+		AudioManager.play_sfx("ui_pop", -1.0, 40)
+		_upd_settings_btn.text = "Checking GitHub..."
+		_upd_settings_btn.disabled = true
+		UpdateManager.check_for_updates(true)
+	)
+	_modal_content.add_child(_upd_settings_btn)
+
 	var parent_box := VBoxContainer.new()
 	parent_box.add_theme_constant_override(&"separation", 6)
 	_modal_content.add_child(parent_box)
@@ -1071,3 +1101,132 @@ func _add_toggle_row(label_text: String, is_on: bool, cb: Callable) -> void:
 		cb.call(not is_on)
 	)
 	row.add_child(btn)
+
+
+# =============================================================================
+# IN-APP SELF-UPDATER MODAL (DIRECT APK DOWNLOAD -> NATIVE ANDROID INSTALLER)
+# =============================================================================
+func _on_update_available(latest_ver: String, notes: String, size_mb: float) -> void:
+	_open_modal("Update Ready! (v%s)" % latest_ver)
+
+	var info_lbl := Label.new()
+	var sz_txt := "%.1f MB" % size_mb if size_mb > 0.1 else "ARM64 APK"
+	info_lbl.text = "A new version of Buddy Bounce is ready!\nInstalled: v%s  ->  New: v%s (%s)" % [
+		UpdateManager.current_version, latest_ver, sz_txt
+	]
+	info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
+	if _font != null:
+		info_lbl.add_theme_font_override(&"font", _font)
+	info_lbl.add_theme_font_size_override(&"font_size", 22)
+	info_lbl.add_theme_color_override(&"font_color", Color(0.22, 0.16, 0.30))
+	_modal_content.add_child(info_lbl)
+
+	if notes != "":
+		var notes_lbl := Label.new()
+		notes_lbl.text = notes
+		notes_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
+		if _font != null:
+			notes_lbl.add_theme_font_override(&"font", _font)
+		notes_lbl.add_theme_font_size_override(&"font_size", 18)
+		notes_lbl.add_theme_color_override(&"font_color", Color(0.36, 0.30, 0.44))
+		_modal_content.add_child(notes_lbl)
+
+	_upd_status_lbl = Label.new()
+	_upd_status_lbl.text = "Downloads directly in-app and opens Android Installer."
+	_upd_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
+	if _font != null:
+		_upd_status_lbl.add_theme_font_override(&"font", _font)
+	_upd_status_lbl.add_theme_font_size_override(&"font_size", 19)
+	_upd_status_lbl.add_theme_color_override(&"font_color", Color(0.16, 0.44, 0.68))
+	_modal_content.add_child(_upd_status_lbl)
+
+	_upd_bar = ProgressBar.new()
+	_upd_bar.custom_minimum_size = Vector2(0, 26)
+	_upd_bar.min_value = 0.0
+	_upd_bar.max_value = 100.0
+	_upd_bar.value = 0.0
+	_upd_bar.visible = false
+	_modal_content.add_child(_upd_bar)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override(&"separation", 12)
+	_modal_content.add_child(btn_row)
+
+	_upd_action_btn = Button.new()
+	_upd_action_btn.text = "Download & Install"
+	_upd_action_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_upd_action_btn.custom_minimum_size = Vector2(0, 68)
+	_style_icon_button(_upd_action_btn, Color(0.24, 0.82, 0.42), Color(0.08, 0.48, 0.20), 20)
+	_upd_action_btn.add_theme_font_size_override(&"font_size", 24)
+	_upd_action_btn.add_theme_color_override(&"font_color", Color.WHITE)
+	_upd_action_btn.pressed.connect(func() -> void:
+		AudioManager.play_sfx("ui_pop", -1.0, 40)
+		_upd_action_btn.disabled = true
+		_upd_action_btn.text = "Downloading..."
+		_upd_bar.visible = true
+		_upd_bar.value = 0.0
+		_upd_status_lbl.text = "Downloading APK..."
+		UpdateManager.start_download_and_install()
+	)
+	btn_row.add_child(_upd_action_btn)
+
+	var later_btn := Button.new()
+	later_btn.text = "Later"
+	later_btn.custom_minimum_size = Vector2(130, 68)
+	_style_icon_button(later_btn, Color(0.84, 0.82, 0.88), Color(0.48, 0.46, 0.56), 20)
+	later_btn.add_theme_font_size_override(&"font_size", 22)
+	later_btn.add_theme_color_override(&"font_color", Color(0.24, 0.20, 0.30))
+	later_btn.pressed.connect(func() -> void:
+		UpdateManager.cancel_download()
+		_close_modal()
+	)
+	btn_row.add_child(later_btn)
+
+
+func _on_update_up_to_date(ver: String) -> void:
+	if is_instance_valid(_upd_settings_btn):
+		_upd_settings_btn.disabled = false
+		_upd_settings_btn.text = "Up to Date! (v%s)" % ver
+	_show_hint("Buddy Bounce v%s is up to date!" % ver)
+
+
+func _on_update_check_failed(reason: String) -> void:
+	if is_instance_valid(_upd_settings_btn):
+		_upd_settings_btn.disabled = false
+		_upd_settings_btn.text = "Check for Updates (v%s)" % UpdateManager.current_version
+	_show_hint(reason)
+
+
+func _on_update_download_progress(got: int, total: int) -> void:
+	if is_instance_valid(_upd_bar) and is_instance_valid(_upd_status_lbl):
+		var got_mb := float(got) / (1024.0 * 1024.0)
+		if total > 0:
+			var pct := clampf(float(got) / float(total) * 100.0, 0.0, 100.0)
+			var tot_mb := float(total) / (1024.0 * 1024.0)
+			_upd_bar.value = pct
+			_upd_status_lbl.text = "Downloading: %d%% (%.1f / %.1f MB)" % [int(pct), got_mb, tot_mb]
+		else:
+			_upd_status_lbl.text = "Downloading: %.1f MB..." % got_mb
+
+
+func _on_update_download_finished(apk_path: String) -> void:
+	if is_instance_valid(_upd_bar):
+		_upd_bar.value = 100.0
+	if is_instance_valid(_upd_status_lbl):
+		_upd_status_lbl.text = "Opening Android Installer..."
+	if is_instance_valid(_upd_action_btn):
+		_upd_action_btn.disabled = false
+		_upd_action_btn.text = "Install Now"
+		for conn in _upd_action_btn.pressed.get_connections():
+			_upd_action_btn.pressed.disconnect(conn["callable"])
+		_upd_action_btn.pressed.connect(func() -> void:
+			UpdateManager.prompt_android_installer(apk_path)
+		)
+
+
+func _on_update_download_failed(reason: String) -> void:
+	if is_instance_valid(_upd_status_lbl):
+		_upd_status_lbl.text = reason
+	if is_instance_valid(_upd_action_btn):
+		_upd_action_btn.disabled = false
+		_upd_action_btn.text = "Retry Download"

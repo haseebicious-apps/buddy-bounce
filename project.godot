@@ -28,6 +28,7 @@ buses/default_bus_layout="res://default_bus_layout.tres"
 GameData="*res://scripts/core/GameData.gd"
 SaveManager="*res://scripts/core/SaveManager.gd"
 AudioManager="*res://scripts/core/AudioManager.gd"
+UpdateManager="*res://scripts/core/UpdateManager.gd"
 
 [display]
 

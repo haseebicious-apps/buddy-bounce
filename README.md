@@ -13,7 +13,7 @@ A hilarious, zero-ad, 100% offline, kid-safe 2D physics ragdoll slapstick sandbo
   - *Funny Machines & Magic:* Cartoon **Wood Chipper** (sucks Buddy into the hopper, sprays flying plush parts & stuffing, and cartoon re-stuffs him!), transparent-porthole **Washer** (watch Buddy spin dizzy inside!), **Freeze** Ray, and auto-despawning squeaky **Ducks** & beach balls.
   - *Secret Super-Weapons:* **Flamethrower**, **Spinning Plush Buzzsaw**, **Orbital Mega Laser**, and **Cartoon Tornado Twister**.
 - **4 Swappable Room Themes & 8 Outfits:** Sunny Playroom, Space Station Lab, Backyard Park, and Candy Ice Castle, plus 8 unlockable outfits and a discreet 2-second press-and-hold parent unlock toggle in Settings.
-- **100% Offline & Private:** Zero internet permissions, zero ads, zero analytics, zero in-app purchases.
+- **Zero Ads, Zero Tracking & Built-In Auto-Updater:** Zero ads, zero analytics, zero in-app purchases—plays 100% offline, with an optional in-app updater that checks GitHub Releases and downloads/installs updates directly via the Android installer (plus Obtainium support).
 
 ## Install & Auto-Update with Obtainium
 

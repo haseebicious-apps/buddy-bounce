@@ -128,7 +128,8 @@ jobs:
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/java_sdk_path = "%s"\nexport/android/android_sdk_path = "%s"\n' \
             "${JAVA_HOME}" "${ANDROID_SDK}" > "${HOME}/.config/godot/editor_settings-4.7.tres"
 
-          # Stamp release version & absolute keystore path into export_presets.cfg for CI export
+          # Stamp release version into both project.godot (for in-app self-updater) & export_presets.cfg
+          sed -i "s|^config/version=.*|config/version=\"${VERSION_NAME}\"|" project.godot
           sed -i "s|^version/code=.*|version/code=${VERSION_CODE}|" export_presets.cfg
           sed -i "s|^version/name=.*|version/name=\"${VERSION_NAME}\"|" export_presets.cfg
           printf 'keystore/release="%s"\nkeystore/release_user="%s"\nkeystore/release_password="%s"\n' \
