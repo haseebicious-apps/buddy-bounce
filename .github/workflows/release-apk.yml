@@ -170,10 +170,9 @@ jobs:
           body: |
             ## Buddy Bounce ${{ steps.ver.outputs.tag }}
 
-            Kid-safe, zero-ad, 100% offline 2D physics ragdoll toy sandbox for Android phones & tablets (`arm64-v8a`).
+            Kid-safe, zero-ad, offline-first 2D physics ragdoll toy sandbox for Android phones & tablets (`arm64-v8a`).
 
-            - **Permissions:** None (no internet, no analytics, no storage access).
-            - **Obtainium:** Add `https://github.com/haseebicious-apps/buddy-bounce` in Obtainium for automatic APK updates.
+            - **Built-in Auto-Updater & Obtainium:** Automatically checks GitHub Releases and installs updates directly in-app, or add `https://github.com/haseebicious-apps/buddy-bounce` in Obtainium.
           files: |
             builds/${{ steps.ver.outputs.apk_name }}
 

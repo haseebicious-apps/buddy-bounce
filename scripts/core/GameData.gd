@@ -8,6 +8,18 @@ const LAYER_RAGDOLL := 2
 const LAYER_TOYS := 4
 const LAYER_ZONES := 8
 
+# Global anti-clutter & auto-cleanup lifetimes (keeps screen calm & responsive for babies & kids!)
+const DECAL_LIFETIME_SEC := 8.0
+const MAX_WALL_DECALS := 16
+const BODY_SPLAT_LIFETIME_SEC := 7.0
+const MAX_BODY_SPLATS := 5
+const PROP_LIFETIME_SEC := 7.0
+const MAX_PROPS := 5
+const TRAMPOLINE_LIFETIME_SEC := 8.0
+const MACHINE_IDLE_LIFETIME_SEC := 8.0
+const TORNADO_LIFETIME_SEC := 5.5
+const TREASURE_LIFETIME_SEC := 10.0
+
 const TOYS: Array[Dictionary] = [
 	# Tab 0 — Slapstick & Fun (3 starter toys free + Bounce unlocked via Mission/Coins!)
 	{"id": "glove", "tab": 0, "name": "Punch", "hint": "Tap anywhere to PUNCH Buddy!", "icon": "res://assets/icons/toy_03.png", "cost": 0, "secret": false},

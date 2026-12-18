@@ -1,19 +1,12 @@
 class_name ToyManager
 extends Node2D
 
-## v4.0 Full Slapstick Sandbox Engine (20 Toys across 5 Tabs + 4 Secret Super-Weapons):
-## - Explosive Mega-Bomb (screen flash, shockwave ring, charred wall scorch, all-limb blast, soot-toast!)
-## - Stick-on Paint & Cream Pie splats directly on Buddy's face & body!
-## - Mega Soaking Water Balloon (splash wave ring, dripping wet Buddy, washes body & wall clean!)
-## - Ceiling-Launching Auto-Despawning Trampolines (launches ALL 10 limbs, vanishes after 10s or 5 bounces!)
-## - 4 Secret Super-Weapons: Flamethrower, Spinning Plush Buzzsaw, Orbital Mega Laser, Tornado Twister!
-## - Interactive Mission event tracking & celebrations!
+## v1.1.0 Multi-Buddy (1–3 Buddies), Falling Treasure Piñata, Global Auto-Cleanup &
+## Bulletproof Wood Chipper / Washer Engine.
 
-const MAX_PROPS := 8
-const PROP_LIFETIME := 9.0
 const MAX_TRAMPOLINES := 2
 
-var buddy: BuddyRagdoll
+var buddies: Array[BuddyRagdoll] = []
 var decals: DecalCanvas
 var camera: CameraJuice
 var play_rect: Rect2 = Rect2(0, 0, 720, 1080)
@@ -25,11 +18,20 @@ var room_gravity_scale: float = 1.0
 var _props: Array[RigidBody2D] = []
 var _trampolines: Array[Node2D] = []
 var _bombs: Array[Dictionary] = []
+
+# Machine state + strict FX tracking (prevents ANY frozen mini-Buddy from ever lingering!)
 var _active_machine: Node2D = null
 var _machine_type: String = ""
 var _machine_busy: bool = false
+var _machine_buddy: BuddyRagdoll = null
 var _machine_cooldown: float = 0.0
 var _machine_idle_timer: float = 0.0
+var _chipper_fx_nodes: Array[Node] = []
+
+# Falling Golden Treasure Gift Box (fun periodic surprise!)
+var _treasure_box: Node2D = null
+var _treasure_spawn_timer: float = 9.0
+var _treasure_age: float = 0.0
 
 # Active Tornado & handheld Buzzsaw state
 var _active_tornado: Node2D = null
@@ -82,6 +84,7 @@ var _tex_smoke_puff: Texture2D
 var _tex_flamethrower: Texture2D
 var _tex_buzzsaw: Texture2D
 var _tex_tornado: Texture2D
+var _tex_treasure: Texture2D
 var _tex_buddy_parts: Array[Texture2D] = []
 var _tex_head_dizzy: Texture2D
 var _tex_head_grabbed: Texture2D
@@ -129,6 +132,7 @@ func _ready() -> void:
 	_tex_flamethrower = load("res://assets/sprites/toys/flamethrower.png")
 	_tex_buzzsaw = load("res://assets/sprites/toys/buzzsaw.png")
 	_tex_tornado = load("res://assets/sprites/toys/tornado.png")
+	_tex_treasure = load("res://assets/sprites/toys/treasure_box.png")
 	_tex_head_dizzy = load("res://assets/sprites/buddy/head_dizzy.png")
 	_tex_head_grabbed = load("res://assets/sprites/buddy/head_grabbed.png")
 	_tex_buddy_parts = [
@@ -143,7 +147,6 @@ func _ready() -> void:
 	_fx_layer.z_index = 40
 	add_child(_fx_layer)
 
-	# Fullscreen impact flash overlay (for Mega Bomb, Rocket, Orbital Laser!)
 	var flash_cl := CanvasLayer.new()
 	flash_cl.layer = 9
 	add_child(flash_cl)
@@ -168,18 +171,57 @@ func _ready() -> void:
 	add_child(_saw_sprite)
 
 
-func setup(p_buddy: BuddyRagdoll, p_decals: DecalCanvas, p_camera: CameraJuice) -> void:
-	buddy = p_buddy
+func setup(p_decals: DecalCanvas, p_camera: CameraJuice) -> void:
 	decals = p_decals
 	camera = p_camera
-	buddy.heavy_impact.connect(_on_buddy_heavy_impact)
-	buddy.soft_impact.connect(_on_buddy_soft_impact)
-	buddy.tickled.connect(_on_buddy_tickled)
-	buddy.ice_shattered.connect(_on_buddy_ice_shattered)
-	buddy.bubble_popped.connect(_on_buddy_bubble_popped)
-	buddy.ceiling_slammed.connect(_on_buddy_ceiling_slammed)
 	SaveManager.ko_level_up.connect(_on_ko_level_up)
 	SaveManager.mission_completed.connect(_on_mission_completed)
+
+
+func register_buddy(b: BuddyRagdoll) -> void:
+	if buddies.has(b):
+		return
+	buddies.append(b)
+	b.heavy_impact.connect(_on_buddy_heavy_impact)
+	b.soft_impact.connect(_on_buddy_soft_impact)
+	b.tickled.connect(_on_buddy_tickled)
+	b.ice_shattered.connect(_on_buddy_ice_shattered)
+	b.bubble_popped.connect(_on_buddy_bubble_popped)
+	b.ceiling_slammed.connect(_on_buddy_ceiling_slammed)
+
+
+func unregister_buddy(b: BuddyRagdoll) -> void:
+	if _machine_buddy == b:
+		_abort_machine_fx()
+	buddies.erase(b)
+
+
+func _valid_buddies() -> Array[BuddyRagdoll]:
+	var out: Array[BuddyRagdoll] = []
+	for b in buddies:
+		if is_instance_valid(b):
+			out.append(b)
+	return out
+
+
+func _closest_visible_buddy(pos: Vector2) -> BuddyRagdoll:
+	var best: BuddyRagdoll = null
+	var best_d := 999999.0
+	for b in _valid_buddies():
+		if not b.visible:
+			continue
+		var d := b.get_center_pos().distance_to(pos)
+		if d < best_d:
+			best_d = d
+			best = b
+	return best
+
+
+func _buddy_from_limb(limb: BuddyLimb) -> BuddyRagdoll:
+	var p := limb.get_parent()
+	if p is BuddyRagdoll:
+		return p as BuddyRagdoll
+	return null
 
 
 func set_active_toy(toy_id: String) -> void:
@@ -190,14 +232,42 @@ func set_active_toy(toy_id: String) -> void:
 
 func set_room_gravity(g_scale: float) -> void:
 	room_gravity_scale = g_scale
-	if buddy != null:
-		buddy.set_environment_gravity(room_gravity_scale, false)
+	for b in _valid_buddies():
+		b.set_environment_gravity(room_gravity_scale, false)
 	for p in _props:
 		if is_instance_valid(p):
 			p.gravity_scale = room_gravity_scale
 
 
+func _abort_machine_fx() -> void:
+	# Clean up EVERY stray mini-Buddy or sprayed part sprite immediately (fixes frozen mini-Buddy bug!)
+	for n in _chipper_fx_nodes:
+		if is_instance_valid(n):
+			n.queue_free()
+	_chipper_fx_nodes.clear()
+	if is_instance_valid(_machine_buddy):
+		_machine_buddy.set_in_machine(false)
+	_machine_buddy = null
+	_machine_busy = false
+
+
+func _track_chipper_fx(node: Node, max_life: float = 3.0) -> void:
+	_chipper_fx_nodes.append(node)
+	# Fail-safe self-destruct timer so NO mini-Buddy piece can EVER remain stuck on screen!
+	var tmr := Timer.new()
+	tmr.one_shot = true
+	tmr.wait_time = max_life
+	tmr.autostart = true
+	node.add_child(tmr)
+	tmr.timeout.connect(func() -> void:
+		_chipper_fx_nodes.erase(node)
+		if is_instance_valid(node):
+			node.queue_free()
+	)
+
+
 func clear_all_props() -> void:
+	_abort_machine_fx()
 	for p in _props:
 		if is_instance_valid(p):
 			p.queue_free()
@@ -210,13 +280,15 @@ func clear_all_props() -> void:
 		_active_machine.queue_free()
 	_active_machine = null
 	_machine_type = ""
-	_machine_busy = false
 	if is_instance_valid(_active_tornado):
 		_active_tornado.queue_free()
 	_active_tornado = null
 	_tornado_timer = 0.0
-	if buddy != null:
-		buddy.set_in_machine(false)
+	if is_instance_valid(_treasure_box):
+		_treasure_box.queue_free()
+	_treasure_box = null
+	for b in _valid_buddies():
+		b.set_in_machine(false)
 	_bombs.clear()
 	_prop_grabs.clear()
 
@@ -246,22 +318,123 @@ func _spawn_shockwave(pos: Vector2, tint: Color, max_scale: float = 3.2, dur: fl
 
 
 # =============================================================================
-# MULTI-TOUCH INPUT ROUTING
+# FALLING GOLDEN TREASURE GIFT BOX / PIÑATA SURPRISE!
+# =============================================================================
+func _process_treasure_box(delta: float) -> void:
+	if is_instance_valid(_treasure_box):
+		_treasure_age += delta
+		# Gentle parachuting sway downward
+		_treasure_box.position.y += 58.0 * delta
+		_treasure_box.position.x += sin(_treasure_age * 3.4) * 52.0 * delta
+		_treasure_box.rotation = sin(_treasure_age * 3.4) * 0.14
+		# Keep inside room bounds
+		var max_y := play_rect.position.y + play_rect.size.y - 72.0
+		if _treasure_box.position.y > max_y:
+			_treasure_box.position.y = max_y
+
+		# If ANY flying Buddy slams into the Treasure Box -> SMASH IT OPEN!!
+		for b in _valid_buddies():
+			if b.visible and b.get_center_pos().distance_to(_treasure_box.position) < 115.0:
+				if b.torso.linear_velocity.length() > 380.0:
+					_smash_treasure_box()
+					return
+
+		if _treasure_age >= GameData.TREASURE_LIFETIME_SEC:
+			var old := _treasure_box
+			_treasure_box = null
+			var tw := old.create_tween()
+			tw.set_parallel(true)
+			tw.tween_property(old, "scale", Vector2(0.05, 0.05), 0.25)
+			tw.tween_property(old, "modulate:a", 0.0, 0.25)
+			tw.set_parallel(false)
+			tw.tween_callback(old.queue_free)
+	else:
+		_treasure_spawn_timer -= delta
+		if _treasure_spawn_timer <= 0.0:
+			_treasure_spawn_timer = randf_range(16.0, 22.0)
+			_spawn_treasure_box()
+
+
+func _spawn_treasure_box() -> void:
+	if is_instance_valid(_treasure_box):
+		return
+	var box := Node2D.new()
+	box.position = Vector2(
+		randf_range(play_rect.position.x + 110.0, play_rect.position.x + play_rect.size.x - 110.0),
+		play_rect.position.y + 72.0
+	)
+	box.z_index = 32
+	var sp := Sprite2D.new()
+	sp.texture = _tex_treasure
+	sp.scale = Vector2(0.62, 0.62)
+	box.add_child(sp)
+	add_child(box)
+	_treasure_box = box
+	_treasure_age = 0.0
+	box.scale = Vector2(0.1, 0.1)
+	box.create_tween().tween_property(box, "scale", Vector2(1.0, 1.0), 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	AudioManager.play_sfx("ui_pop", -1.0, 60)
+
+
+func _check_treasure_hit(pos: Vector2, radius: float = 120.0) -> bool:
+	if is_instance_valid(_treasure_box) and _treasure_box.position.distance_to(pos) <= radius:
+		_smash_treasure_box()
+		return true
+	return false
+
+
+func _smash_treasure_box() -> void:
+	if not is_instance_valid(_treasure_box):
+		return
+	var pos := _treasure_box.position
+	_treasure_box.queue_free()
+	_treasure_box = null
+
+	AudioManager.play_sfx("unlock", 1.5, 40)
+	AudioManager.play_sfx("bomb_pop", 0.5, 40)
+	camera.add_trauma(0.42)
+	_spawn_shockwave(pos, Color(1.0, 0.88, 0.25, 0.95), 2.4, 0.30)
+	spawn_confetti_burst(pos, 36)
+	spawn_star_burst(pos, 14)
+	spawn_comic_popup("TREASURE! +35c", pos + Vector2(0, -40), Color(1.0, 0.88, 0.18))
+	SaveManager.add_coins(27)
+	spawn_coin_fountain(pos, 8)
+	SaveManager.add_ko_damage(22.0)
+
+
+# =============================================================================
+# MULTI-TOUCH INPUT ROUTING (WORKS ACROSS ALL 1–3 BUDDIES + TREASURE BOX!)
 # =============================================================================
 func handle_touch_down(touch_id: int, world_pos: Vector2) -> void:
-	if buddy != null:
-		buddy.set_look_target(world_pos)
+	for b in _valid_buddies():
+		b.set_look_target(world_pos)
+
+	# Tapping a floating Treasure Box directly pops it open with ANY tool!
+	if _check_treasure_hit(world_pos, 96.0):
+		return
 
 	_active_touches[touch_id] = {"pos": world_pos, "tool": active_toy_id, "timer": 0.0}
 
 	match active_toy_id:
 		"grab":
-			if not buddy.try_grab_at(touch_id, world_pos):
+			var grabbed := false
+			# Try closest Buddy first so multi-touch can grab 2 different Buddies simultaneously!
+			var sorted := _valid_buddies()
+			sorted.sort_custom(func(a: BuddyRagdoll, b: BuddyRagdoll) -> bool:
+				return a.get_center_pos().distance_to(world_pos) < b.get_center_pos().distance_to(world_pos)
+			)
+			for b in sorted:
+				if b.visible and b.try_grab_at(touch_id, world_pos):
+					grabbed = true
+					break
+			if not grabbed:
 				_try_grab_prop(touch_id, world_pos)
 		"feather":
 			_feather_sprite.visible = true
 			_feather_sprite.position = world_pos
-			buddy.apply_tickle_at(world_pos)
+			for b in _valid_buddies():
+				if b.visible:
+					b.apply_tickle_at(world_pos)
 		"glove":
 			_launch_spring_glove(world_pos)
 		"popgun":
@@ -303,18 +476,21 @@ func handle_touch_down(touch_id: int, world_pos: Vector2) -> void:
 		"tornado":
 			_spawn_tornado(world_pos)
 		_:
-			buddy.try_grab_at(touch_id, world_pos)
+			var cb := _closest_visible_buddy(world_pos)
+			if cb != null:
+				cb.try_grab_at(touch_id, world_pos)
 
 
 func handle_touch_drag(touch_id: int, world_pos: Vector2) -> void:
-	if buddy != null:
-		buddy.set_look_target(world_pos)
+	for b in _valid_buddies():
+		b.set_look_target(world_pos)
 	if _active_touches.has(touch_id):
 		_active_touches[touch_id]["pos"] = world_pos
 
-	if buddy.is_grabbing(touch_id):
-		buddy.move_grab(touch_id, world_pos)
-		return
+	for b in _valid_buddies():
+		if b.is_grabbing(touch_id):
+			b.move_grab(touch_id, world_pos)
+			return
 	if _prop_grabs.has(touch_id):
 		_prop_grabs[touch_id]["target"] = world_pos
 		return
@@ -324,7 +500,9 @@ func handle_touch_drag(touch_id: int, world_pos: Vector2) -> void:
 		_feather_sprite.visible = true
 		_feather_sprite.position = world_pos
 		_feather_sprite.rotation = sin(Time.get_ticks_msec() * 0.025) * 0.35
-		buddy.apply_tickle_at(world_pos)
+		for b in _valid_buddies():
+			if b.visible:
+				b.apply_tickle_at(world_pos)
 	elif tool == "saw":
 		_saw_sprite.visible = true
 		_saw_sprite.position = world_pos
@@ -334,8 +512,9 @@ func handle_touch_up(touch_id: int) -> void:
 	var info: Dictionary = _active_touches.get(touch_id, {})
 	_active_touches.erase(touch_id)
 
-	if buddy.is_grabbing(touch_id):
-		buddy.release_grab(touch_id)
+	for b in _valid_buddies():
+		if b.is_grabbing(touch_id):
+			b.release_grab(touch_id)
 	if _prop_grabs.has(touch_id):
 		_prop_grabs.erase(touch_id)
 
@@ -347,10 +526,11 @@ func handle_touch_up(touch_id: int) -> void:
 
 
 # =============================================================================
-# PHYSICS UPDATE: RAPID FIRE, BUZZSAW, TORNADO, MACHINES, BOMBS
+# PHYSICS UPDATE: RAPID FIRE, TREASURE, BUZZSAW, TORNADO, MACHINES, BOMBS
 # =============================================================================
 func _physics_process(delta: float) -> void:
 	_prune_invalid_props()
+	_process_treasure_box(delta)
 
 	if _trampoline_combo_timer > 0.0:
 		_trampoline_combo_timer -= delta
@@ -361,13 +541,12 @@ func _physics_process(delta: float) -> void:
 	if _saw_hit_cooldown > 0.0:
 		_saw_hit_cooldown -= delta
 
-	# Hold-to-rapid-fire for Pop Gun, Paintball, Flamethrower, and continuous Buzzsaw!
 	for tid in _active_touches.keys():
 		var tinfo: Dictionary = _active_touches[tid]
 		var tool := String(tinfo["tool"])
 		if tool == "paintball" or tool == "popgun" or tool == "flame":
 			tinfo["timer"] = float(tinfo["timer"]) + delta
-			var rate := 0.13 if tool == "paintball" else (0.15 if tool == "popgun" else 0.11)
+			var rate := 0.14 if tool == "paintball" else (0.15 if tool == "popgun" else 0.12)
 			if float(tinfo["timer"]) >= rate:
 				tinfo["timer"] = 0.0
 				if tool == "paintball":
@@ -381,7 +560,6 @@ func _physics_process(delta: float) -> void:
 			_saw_sprite.position = Vector2(tinfo["pos"])
 			_apply_buzzsaw_at(Vector2(tinfo["pos"]))
 
-	# Spring-dragged props
 	for tid in _prop_grabs.keys():
 		var g: Dictionary = _prop_grabs[tid]
 		var body: RigidBody2D = g["body"]
@@ -391,23 +569,24 @@ func _physics_process(delta: float) -> void:
 		var diff := Vector2(g["target"]) - body.global_position
 		body.apply_central_force((diff * 95.0 - body.linear_velocity * 12.0) * body.mass)
 
-	# Roaring Cartoon Tornado Twister!
 	if is_instance_valid(_active_tornado):
 		_process_tornado(delta)
 
-	# Machine suction & idle auto-despawn (12s idle)
+	# Machine suction (pulls nearest visible Buddy in!) & global idle auto-despawn (8s)
 	if is_instance_valid(_active_machine) and not _machine_busy:
 		_machine_idle_timer += delta
-		if _machine_idle_timer >= 12.0:
+		if _machine_idle_timer >= GameData.MACHINE_IDLE_LIFETIME_SEC:
 			_despawn_active_machine()
-		elif _machine_cooldown <= 0.0 and buddy != null and buddy.visible:
+		elif _machine_cooldown <= 0.0:
 			var intake_pos := _active_machine.global_position + (Vector2(0, -76) if _machine_type == "chipper" else Vector2(0, 12))
-			var dist := buddy.get_center_pos().distance_to(intake_pos)
-			if dist < 265.0:
-				var dir := (intake_pos - buddy.get_center_pos()).normalized()
-				buddy.torso.apply_central_force(dir * 2900.0 * buddy.torso.mass)
-			if dist < 110.0:
-				_run_machine_sequence(_active_machine, _machine_type)
+			var target_b := _closest_visible_buddy(intake_pos)
+			if target_b != null:
+				var dist := target_b.get_center_pos().distance_to(intake_pos)
+				if dist < 265.0:
+					var dir := (intake_pos - target_b.get_center_pos()).normalized()
+					target_b.torso.apply_central_force(dir * 2900.0 * target_b.torso.mass)
+				if dist < 110.0:
+					_run_machine_sequence(_active_machine, _machine_type, target_b)
 
 	# Ticking Mega Bombs
 	for i in range(_bombs.size() - 1, -1, -1):
@@ -444,10 +623,10 @@ func _prune_invalid_props() -> void:
 			p.linear_velocity = p.linear_velocity.normalized() * 3000.0
 
 
-func _register_prop(body: RigidBody2D, lifetime: float = PROP_LIFETIME) -> void:
+func _register_prop(body: RigidBody2D, lifetime: float = GameData.PROP_LIFETIME_SEC) -> void:
 	body.gravity_scale = room_gravity_scale
 	_props.append(body)
-	while _props.size() > MAX_PROPS:
+	while _props.size() > GameData.MAX_PROPS:
 		var oldest: RigidBody2D = _props.pop_front()
 		if is_instance_valid(oldest):
 			oldest.queue_free()
@@ -488,28 +667,72 @@ func _try_grab_prop(touch_id: int, world_pos: Vector2) -> bool:
 
 
 # =============================================================================
-# EXACT TAP-TARGETED HELPERS & FULL-RIG BLAST LAUNCHER
+# MULTI-BUDDY HIT & BLAST HELPERS (WITH DOUBLE / TRIPLE BONK CELEBRATIONS!)
 # =============================================================================
-func _blast_all_limbs(origin: Vector2, launch_speed: float, upward_boost: float = 0.0, max_radius: float = 520.0) -> bool:
-	if buddy == null or not buddy.visible:
-		return false
-	var dist_c := buddy.get_center_pos().distance_to(origin)
-	if dist_c > max_radius:
-		return false
-	var falloff := clampf(1.0 - (dist_c / max_radius) * 0.45, 0.55, 1.0)
-	var base_dir := (buddy.get_center_pos() - origin).normalized()
-	if base_dir.length_squared() < 0.01:
-		base_dir = Vector2(randf_range(-0.4, 0.4), -1.0).normalized()
-	for limb: BuddyLimb in buddy.limbs.values():
-		var vel := base_dir * launch_speed * falloff + Vector2(randf_range(-220, 220), -upward_boost * falloff)
-		limb.linear_velocity = vel
-		limb.angular_velocity = randf_range(-24.0, 24.0)
-		limb.trigger_squash(0.34)
-	if buddy.is_frozen:
-		buddy.unfreeze(true)
-	else:
-		buddy.set_expression(BuddyRagdoll.ExpressionState.DIZZY, 2.2)
-	return true
+func _blast_buddies(origin: Vector2, launch_speed: float, upward_boost: float = 0.0, max_radius: float = 540.0) -> Array[BuddyRagdoll]:
+	_check_treasure_hit(origin, max_radius * 0.55)
+	var hit_list: Array[BuddyRagdoll] = []
+	for b in _valid_buddies():
+		if not b.visible:
+			continue
+		var dist_c := b.get_center_pos().distance_to(origin)
+		if dist_c > max_radius:
+			continue
+		var falloff := clampf(1.0 - (dist_c / max_radius) * 0.45, 0.55, 1.0)
+		var base_dir := (b.get_center_pos() - origin).normalized()
+		if base_dir.length_squared() < 0.01:
+			base_dir = Vector2(randf_range(-0.4, 0.4), -1.0).normalized()
+		for limb: BuddyLimb in b.limbs.values():
+			var vel := base_dir * launch_speed * falloff + Vector2(randf_range(-220, 220), -upward_boost * falloff)
+			limb.linear_velocity = vel
+			limb.angular_velocity = randf_range(-24.0, 24.0)
+			limb.trigger_squash(0.34)
+		if b.is_frozen:
+			b.unfreeze(true)
+		else:
+			b.set_expression(BuddyRagdoll.ExpressionState.DIZZY, 2.2)
+		hit_list.append(b)
+	_celebrate_multi_hit(hit_list.size(), origin)
+	return hit_list
+
+
+func _hit_buddies_near(hit_pos: Vector2, radius: float, impulse_strength: float, ko_dmg: float,
+		push_dir: Vector2 = Vector2.ZERO) -> Array[BuddyRagdoll]:
+	_check_treasure_hit(hit_pos, radius)
+	var hit_list: Array[BuddyRagdoll] = []
+	for b in _valid_buddies():
+		if not b.visible:
+			continue
+		var hit := false
+		for limb: BuddyLimb in b.limbs.values():
+			if limb.global_position.distance_to(hit_pos) <= radius:
+				hit = true
+				break
+		if not hit and b.get_center_pos().distance_to(hit_pos) <= radius * 1.15:
+			hit = true
+		if hit:
+			var origin := hit_pos - push_dir * 70.0 if push_dir.length_squared() > 0.01 else hit_pos
+			b.apply_radial_impulse(origin, impulse_strength, radius * 2.2)
+			SaveManager.add_ko_damage(ko_dmg)
+			hit_list.append(b)
+
+	for p in _props:
+		if is_instance_valid(p) and p.global_position.distance_to(hit_pos) < radius * 1.6:
+			var d := (p.global_position - hit_pos)
+			var dir := push_dir if (push_dir.length_squared() > 0.01) else (d.normalized() if d.length() > 1.0 else Vector2(0, -1))
+			p.apply_central_impulse(dir * impulse_strength * 0.85 * p.mass)
+
+	_celebrate_multi_hit(hit_list.size(), hit_pos)
+	return hit_list
+
+
+func _celebrate_multi_hit(count: int, pos: Vector2) -> void:
+	if count >= 3:
+		spawn_comic_popup("TRIPLE BONK!!", pos + Vector2(0, -105), Color(1.0, 0.90, 0.16))
+		spawn_coin_fountain(pos, 6)
+	elif count == 2:
+		spawn_comic_popup("DOUBLE BONK!", pos + Vector2(0, -98), Color(1.0, 0.84, 0.24))
+		spawn_coin_fountain(pos, 3)
 
 
 func _spawn_targeted_flight(tex: Texture2D, target_pos: Vector2, sc: Vector2, tint: Color,
@@ -553,29 +776,6 @@ func _spawn_targeted_flight(tex: Texture2D, target_pos: Vector2, sc: Vector2, ti
 	)
 
 
-func _hit_buddy_near(hit_pos: Vector2, radius: float, impulse_strength: float, ko_dmg: float,
-		push_dir: Vector2 = Vector2.ZERO) -> bool:
-	if buddy == null or not buddy.visible:
-		return false
-	var hit := false
-	for limb: BuddyLimb in buddy.limbs.values():
-		if limb.global_position.distance_to(hit_pos) <= radius:
-			hit = true
-			break
-	if not hit and buddy.get_center_pos().distance_to(hit_pos) <= radius * 1.15:
-		hit = true
-	if hit:
-		var origin := hit_pos - push_dir * 70.0 if push_dir.length_squared() > 0.01 else hit_pos
-		buddy.apply_radial_impulse(origin, impulse_strength, radius * 2.2)
-		SaveManager.add_ko_damage(ko_dmg)
-	for p in _props:
-		if is_instance_valid(p) and p.global_position.distance_to(hit_pos) < radius * 1.6:
-			var d := (p.global_position - hit_pos)
-			var dir := push_dir if (push_dir.length_squared() > 0.01) else (d.normalized() if d.length() > 1.0 else Vector2(0, -1))
-			p.apply_central_impulse(dir * impulse_strength * 0.85 * p.mass)
-	return hit
-
-
 func _show_muzzle_gun(tex: Texture2D, target_pos: Vector2) -> void:
 	var from_left := target_pos.x >= play_rect.get_center().x
 	var pos := Vector2(
@@ -602,7 +802,7 @@ func _show_muzzle_gun(tex: Texture2D, target_pos: Vector2) -> void:
 
 
 # =============================================================================
-# TAB 1: SLAPSTICK & FUN (PUNCH, POP GUN, TICKLE, MEGA TRAMPOLINE!)
+# TAB 1: PUNCH, POP GUN, TICKLE, MEGA TRAMPOLINE
 # =============================================================================
 func _launch_spring_glove(target_pos: Vector2) -> void:
 	var from_left := target_pos.x < play_rect.get_center().x
@@ -639,7 +839,7 @@ func _launch_spring_glove(target_pos: Vector2) -> void:
 	tw.set_parallel(false)
 	tw.tween_callback(func() -> void:
 		var dir := (target_pos - start_pos).normalized()
-		if _hit_buddy_near(target_pos, 190.0, 1420.0, 18.0, dir):
+		if not _hit_buddies_near(target_pos, 195.0, 1420.0, 18.0, dir).is_empty():
 			camera.add_trauma(0.48)
 			camera.trigger_hitstop(0.034)
 			AudioManager.play_sfx("thud_heavy", 0.5, 60)
@@ -663,7 +863,7 @@ func _fire_pop_cork(target_pos: Vector2) -> void:
 	_spawn_targeted_flight(_tex_cork, target_pos, Vector2(0.68, 0.68), Color.WHITE, 0.11, 8.0, func(start_pos: Vector2) -> void:
 		var dir := (target_pos - start_pos).normalized()
 		spawn_star_burst(target_pos, 6)
-		if _hit_buddy_near(target_pos, 155.0, 880.0, 11.0, dir):
+		if not _hit_buddies_near(target_pos, 160.0, 880.0, 11.0, dir).is_empty():
 			camera.add_trauma(0.24)
 			AudioManager.play_sfx("thud_med", -1.0, 55)
 			SaveManager.record_mission_event("hit")
@@ -727,18 +927,19 @@ func _place_trampoline(world_pos: Vector2) -> void:
 	var bounce_uses := [0]
 	zone.body_entered.connect(func(body: Node) -> void:
 		var now := Time.get_ticks_msec()
-		if now - int(last_bounce_ms[0]) < 260:
+		if now - int(last_bounce_ms[0]) < 240:
 			return
 		last_bounce_ms[0] = now
 		var up_dir := Vector2(0, -1).rotated(pad.rotation)
-		if body is BuddyLimb and buddy != null:
-			# Launch ALL 10 LIMBS simultaneously so Buddy ROCKETS STRAIGHT INTO THE CEILING!!
-			var horiz := randf_range(-260.0, 260.0)
-			for l: BuddyLimb in buddy.limbs.values():
-				l.linear_velocity = up_dir * 2280.0 + Vector2(horiz, 0.0)
-				l.angular_velocity = randf_range(-14.0, 14.0)
-				l.trigger_squash(0.28)
-			buddy.set_expression(BuddyRagdoll.ExpressionState.FLYING, 1.4)
+		if body is BuddyLimb:
+			var b := _buddy_from_limb(body as BuddyLimb)
+			if b != null:
+				var horiz := randf_range(-260.0, 260.0)
+				for l: BuddyLimb in b.limbs.values():
+					l.linear_velocity = up_dir * 2280.0 + Vector2(horiz, 0.0)
+					l.angular_velocity = randf_range(-14.0, 14.0)
+					l.trigger_squash(0.28)
+				b.set_expression(BuddyRagdoll.ExpressionState.FLYING, 1.4)
 			AudioManager.play_sfx("boing", 1.5, 80)
 			AudioManager.play_voice("big_hurt", false, 850)
 			camera.add_trauma(0.32)
@@ -751,7 +952,7 @@ func _place_trampoline(world_pos: Vector2) -> void:
 				pad.global_position + Vector2(0, -56), Color(0.24, 0.88, 1.0))
 			spawn_coin_fountain(pad.global_position + Vector2(0, -24), mini(2 + _trampoline_combo, 5))
 			bounce_uses[0] = int(bounce_uses[0]) + 1
-			if int(bounce_uses[0]) >= 5:
+			if int(bounce_uses[0]) >= 4:
 				despawn_pad.call()
 		elif body is RigidBody2D:
 			(body as RigidBody2D).linear_velocity = up_dir * 1850.0
@@ -762,10 +963,9 @@ func _place_trampoline(world_pos: Vector2) -> void:
 			btw.tween_property(sp, "scale", Vector2(0.78, 0.78), 0.24).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
 	)
 
-	# Auto-despawn trampoline cleanly after 10 seconds so it NEVER clutters the room!
 	var tmr := Timer.new()
 	tmr.one_shot = true
-	tmr.wait_time = 10.0
+	tmr.wait_time = GameData.TRAMPOLINE_LIFETIME_SEC
 	tmr.autostart = true
 	pad.add_child(tmr)
 	tmr.timeout.connect(despawn_pad)
@@ -783,20 +983,21 @@ func _place_trampoline(world_pos: Vector2) -> void:
 
 
 # =============================================================================
-# TAB 2: STICK-ON PAINT, CREAM PIE FACE-SPLAT, MEGA SOAK WATER, ELECTRIC ZAPPER
+# TAB 2: PAINT, PIE, WATER, ZAPPER
 # =============================================================================
 func _fire_targeted_paintball(target_pos: Vector2) -> void:
 	var color: Color = GameData.PAINT_COLORS[randi() % GameData.PAINT_COLORS.size()]
 	AudioManager.play_sfx("pop", -3.0, 45)
 	_spawn_targeted_flight(_tex_paintball, target_pos, Vector2(0.52, 0.52), color, 0.13, 6.0, func(start_pos: Vector2) -> void:
-		decals.add_paint_splat(target_pos, color, 1.2)
+		decals.add_paint_splat(target_pos, color, 1.15)
 		AudioManager.play_sfx("splat_paint", 0.0, 45)
 		spawn_droplet_burst(target_pos, color, 14)
 		var dir := (target_pos - start_pos).normalized()
-		if _hit_buddy_near(target_pos, 165.0, 620.0, 10.0, dir):
-			# Stick vibrant paint DIRECTLY ONTO Buddy's face/body!
-			buddy.add_body_splat(target_pos, color, false)
-			buddy.apply_splash_wet(2.8)
+		var hits := _hit_buddies_near(target_pos, 165.0, 620.0, 10.0, dir)
+		if not hits.is_empty():
+			for b in hits:
+				b.add_body_splat(target_pos, color, false)
+				b.apply_splash_wet(2.8)
 			SaveManager.record_mission_event("splat")
 			spawn_comic_popup("SPLAT!", target_pos, color)
 			spawn_coin_fountain(target_pos, 2)
@@ -810,10 +1011,11 @@ func _fire_targeted_cream_pie(target_pos: Vector2) -> void:
 		AudioManager.play_sfx("splat_pie", 1.0, 50)
 		spawn_droplet_burst(target_pos, Color(1.0, 0.98, 0.92), 20)
 		var dir := (target_pos - start_pos).normalized()
-		if _hit_buddy_near(target_pos, 180.0, 820.0, 15.0, dir):
-			# Slap a HUGE whipped-cream pie splat RIGHT ONTO Buddy's face/body!
-			buddy.add_body_splat(target_pos, Color.WHITE, true)
-			buddy.apply_splash_wet(4.2)
+		var hits := _hit_buddies_near(target_pos, 180.0, 820.0, 15.0, dir)
+		if not hits.is_empty():
+			for b in hits:
+				b.add_body_splat(target_pos, Color.WHITE, true)
+				b.apply_splash_wet(4.2)
 			camera.add_trauma(0.32)
 			SaveManager.record_mission_event("splat")
 			spawn_comic_popup("PIE FACE!", target_pos, Color(1.0, 0.96, 0.84))
@@ -827,7 +1029,6 @@ func _fire_targeted_water_balloon(target_pos: Vector2) -> void:
 		decals.wash_area(target_pos, 220.0)
 		AudioManager.play_sfx("splash", 1.5, 50)
 
-		# Huge visible expanding splashing water wave ring!
 		var wave := Sprite2D.new()
 		wave.texture = _tex_water_ring
 		wave.position = target_pos
@@ -841,12 +1042,12 @@ func _fire_targeted_water_balloon(target_pos: Vector2) -> void:
 		wtw.set_parallel(false)
 		wtw.tween_callback(wave.queue_free)
 
-		# 28 fast glistening water splash droplets!
-		spawn_droplet_burst(target_pos, Color(0.24, 0.82, 1.0), 28)
+		spawn_droplet_burst(target_pos, Color(0.24, 0.82, 1.0), 26)
 		var dir := (target_pos - start_pos).normalized()
-		if _hit_buddy_near(target_pos, 210.0, 920.0, 14.0, dir):
-			# Visibly soak Buddy dripping wet + scrub ALL paint/pie/soot off him!
-			buddy.apply_soaked_wash(5.5)
+		var hits := _hit_buddies_near(target_pos, 215.0, 920.0, 14.0, dir)
+		if not hits.is_empty():
+			for b in hits:
+				b.apply_soaked_wash(5.5)
 			camera.add_trauma(0.30)
 			spawn_comic_popup("SOAKED!!", target_pos, Color(0.24, 0.86, 1.0))
 			spawn_coin_fountain(target_pos, 3)
@@ -860,7 +1061,6 @@ func _fire_plasma_zapper(target_pos: Vector2) -> void:
 		play_rect.position.x + (32.0 if from_left else play_rect.size.x - 32.0),
 		clampf(target_pos.y + 80.0, play_rect.position.y + 80.0, play_rect.position.y + play_rect.size.y - 80.0)
 	)
-	# Twin forked crackling lightning beams!
 	for b_idx in range(2):
 		var beam := Line2D.new()
 		beam.width = 16.0 if b_idx == 0 else 9.0
@@ -890,8 +1090,10 @@ func _fire_plasma_zapper(target_pos: Vector2) -> void:
 	AudioManager.play_sfx("zap_electric", 1.0, 65)
 	_screen_flash(Color(0.75, 0.96, 1.0, 0.28), 0.14)
 	spawn_star_burst(target_pos, 12)
-	if _hit_buddy_near(target_pos, 195.0, 1020.0, 18.0):
-		buddy.apply_electric_shock(0.75)
+	var hits := _hit_buddies_near(target_pos, 200.0, 1020.0, 18.0)
+	if not hits.is_empty():
+		for b in hits:
+			b.apply_electric_shock(0.75)
 		camera.add_trauma(0.46)
 		camera.trigger_hitstop(0.034)
 		AudioManager.play_voice("zap", true, 500)
@@ -901,7 +1103,7 @@ func _fire_plasma_zapper(target_pos: Vector2) -> void:
 
 
 # =============================================================================
-# TAB 3: EXPLOSIVE MEGA BOMB, PLUNGER, ROCKET, PLUSH ANVIL
+# TAB 3: MEGA BOMB, PLUNGER, ROCKET, PLUSH ANVIL
 # =============================================================================
 func _spawn_mega_bomb(world_pos: Vector2) -> void:
 	var body := RigidBody2D.new()
@@ -939,7 +1141,6 @@ func _spawn_mega_bomb(world_pos: Vector2) -> void:
 
 
 func _detonate_mega_bomb(pos: Vector2) -> void:
-	# MASSIVE CARTOON EXPLOSION: double boom + blinding flash + shockwave + 3x cloud + wall scorch + soot!
 	AudioManager.play_sfx("mega_boom", 2.5, 40)
 	AudioManager.play_sfx("rocket_boom", 1.5, 40)
 	camera.add_trauma(0.95)
@@ -948,7 +1149,6 @@ func _detonate_mega_bomb(pos: Vector2) -> void:
 	_spawn_shockwave(pos, Color(1.0, 0.85, 0.35, 1.0), 3.6, 0.38)
 	decals.add_scorch_mark(pos, 1.45)
 
-	# 3-layer giant cartoon explosion mushroom cloud!
 	for layer_i in range(3):
 		var cl := Sprite2D.new()
 		cl.texture = _tex_boom
@@ -965,11 +1165,12 @@ func _detonate_mega_bomb(pos: Vector2) -> void:
 		tw.set_parallel(false)
 		tw.tween_callback(cl.queue_free)
 
-	# BLAST ALL 10 LIMBS OF BUDDY VIOLENTLY ACROSS THE ENTIRE ROOM + TOAST HIM SOOTY!
-	if _blast_all_limbs(pos, 2450.0, 1250.0, 620.0):
-		buddy.apply_soot(4.2)
+	var hits := _blast_buddies(pos, 2450.0, 1250.0, 660.0)
+	if not hits.is_empty():
+		for b in hits:
+			b.apply_soot(4.2)
 		AudioManager.play_voice("big_hurt", true, 300)
-		SaveManager.add_ko_damage(32.0)
+		SaveManager.add_ko_damage(32.0 * float(hits.size()))
 		SaveManager.record_mission_event("blast")
 		spawn_coin_fountain(pos, 8)
 
@@ -981,7 +1182,7 @@ func _detonate_mega_bomb(pos: Vector2) -> void:
 
 	spawn_comic_popup("MEGA KABOOM!!", pos + Vector2(0, -64), Color(1.0, 0.42, 0.12))
 	spawn_star_burst(pos, 18)
-	spawn_popcorn_burst(pos, 18)
+	spawn_popcorn_burst(pos, 16)
 
 
 func _fire_plunger_shot(target_pos: Vector2) -> void:
@@ -990,7 +1191,7 @@ func _fire_plunger_shot(target_pos: Vector2) -> void:
 		AudioManager.play_sfx("plunger_thwock", 1.5, 50)
 		var dir := (target_pos - start_pos).normalized()
 		spawn_star_burst(target_pos, 10)
-		if _hit_buddy_near(target_pos, 180.0, 1380.0, 18.0, dir):
+		if not _hit_buddies_near(target_pos, 185.0, 1380.0, 18.0, dir).is_empty():
 			camera.add_trauma(0.45)
 			camera.trigger_hitstop(0.032)
 			spawn_comic_popup("THWOCK!", target_pos, Color(1.0, 0.42, 0.48))
@@ -1021,10 +1222,12 @@ func _fire_cartoon_rocket(target_pos: Vector2) -> void:
 		tw.set_parallel(false)
 		tw.tween_callback(boom.queue_free)
 
-		if _blast_all_limbs(target_pos, 2250.0, 1100.0, 420.0):
-			buddy.apply_soot(3.5)
+		var hits := _blast_buddies(target_pos, 2250.0, 1100.0, 440.0)
+		if not hits.is_empty():
+			for b in hits:
+				b.apply_soot(3.5)
 			AudioManager.play_voice("big_hurt", true, 350)
-			SaveManager.add_ko_damage(30.0)
+			SaveManager.add_ko_damage(30.0 * float(hits.size()))
 			SaveManager.record_mission_event("zap_or_rocket")
 			spawn_coin_fountain(target_pos, 7)
 		spawn_comic_popup("KABOOM!!", target_pos + Vector2(0, -52), Color(1.0, 0.42, 0.14))
@@ -1065,7 +1268,7 @@ func _drop_plush_anvil(world_pos: Vector2) -> void:
 	AudioManager.play_sfx("whistle", -0.5, 120)
 
 	var bonked := [false]
-	body.body_entered.connect(func(other: Node) -> void:
+	body.body_entered.connect(func(_other: Node) -> void:
 		if bonked[0]:
 			return
 		bonked[0] = true
@@ -1077,10 +1280,10 @@ func _drop_plush_anvil(world_pos: Vector2) -> void:
 		_spawn_shockwave(p, Color(1.0, 0.88, 0.35, 0.9), 2.1, 0.28)
 		spawn_comic_popup("MEGA BONK!", p + Vector2(0, -48), Color(1.0, 0.84, 0.22))
 		spawn_star_burst(p, 14)
-		if other is BuddyLimb or (buddy != null and buddy.get_center_pos().distance_to(p) < 210.0):
-			_blast_all_limbs(p, 1550.0, 750.0, 320.0)
+		var hits := _blast_buddies(p, 1550.0, 750.0, 290.0)
+		if not hits.is_empty():
 			AudioManager.play_voice("big_hurt", true, 450)
-			SaveManager.add_ko_damage(26.0)
+			SaveManager.add_ko_damage(26.0 * float(hits.size()))
 			spawn_coin_fountain(p, 6)
 	)
 
@@ -1089,16 +1292,16 @@ func _drop_plush_anvil(world_pos: Vector2) -> void:
 
 
 # =============================================================================
-# TAB 4: GRAPHIC WOOD CHIPPER, TRANSPARENT WASHING MACHINE, FREEZE, DUCKS
+# TAB 4: BULLETPROOF WOOD CHIPPER, TRANSPARENT WASHING MACHINE, FREEZE, DUCKS
 # =============================================================================
 func _despawn_active_machine() -> void:
+	_abort_machine_fx()
 	if not is_instance_valid(_active_machine):
 		_active_machine = null
 		return
 	var m := _active_machine
 	_active_machine = null
 	_machine_type = ""
-	_machine_busy = false
 	_machine_idle_timer = 0.0
 	var tw := m.create_tween()
 	tw.set_parallel(true)
@@ -1109,9 +1312,10 @@ func _despawn_active_machine() -> void:
 
 
 func _spawn_machine(mtype: String, world_pos: Vector2) -> void:
+	# If a machine is currently mid-run, safely abort & restore Buddy + delete all FX sprites first!
+	_abort_machine_fx()
 	if is_instance_valid(_active_machine):
 		_active_machine.queue_free()
-	_machine_busy = false
 	_machine_idle_timer = 0.0
 	_machine_type = mtype
 
@@ -1185,30 +1389,32 @@ func _spawn_machine(mtype: String, world_pos: Vector2) -> void:
 	m.scale = Vector2(0.15, 0.15)
 	m.create_tween().tween_property(m, "scale", Vector2(1.0, 1.0), 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
-	if buddy != null and buddy.visible and buddy.get_center_pos().distance_to(m.position) < 240.0:
-		_run_machine_sequence(m, mtype)
+	var nearest := _closest_visible_buddy(m.position)
+	if nearest != null and nearest.get_center_pos().distance_to(m.position) < 240.0:
+		_run_machine_sequence(m, mtype, nearest)
 
 
-func _run_machine_sequence(machine: Node2D, mtype: String) -> void:
-	if _machine_busy or buddy == null:
+func _run_machine_sequence(machine: Node2D, mtype: String, target_b: BuddyRagdoll) -> void:
+	if _machine_busy or not is_instance_valid(target_b):
 		return
 	_machine_busy = true
+	_machine_buddy = target_b
 	_machine_idle_timer = 0.0
 	var is_chipper := (mtype == "chipper")
-	var start_buddy_pos := buddy.get_center_pos()
-	buddy.set_in_machine(true)
+	var start_buddy_pos := target_b.get_center_pos()
+	target_b.set_in_machine(true)
 
 	AudioManager.play_sfx("chipper_rumble" if is_chipper else "mixer_spin", 1.5, 50)
 	AudioManager.play_voice("machine_chipper" if is_chipper else "machine_mixer", true, 250)
 
 	var body_node := machine.get_node_or_null("Body") as Node2D
 	if is_chipper:
-		_run_graphic_chipper(machine, body_node, start_buddy_pos)
+		_run_graphic_chipper(machine, body_node, start_buddy_pos, target_b)
 	else:
-		_run_graphic_washer(machine, body_node)
+		_run_graphic_washer(machine, body_node, target_b)
 
 
-func _run_graphic_chipper(machine: Node2D, body_node: Node2D, start_pos: Vector2) -> void:
+func _run_graphic_chipper(machine: Node2D, body_node: Node2D, start_pos: Vector2, target_b: BuddyRagdoll) -> void:
 	var intake_top := machine.position + Vector2(-8, -118)
 	var intake_deep := machine.position + Vector2(-8, -36)
 	var sucked := Node2D.new()
@@ -1234,6 +1440,7 @@ func _run_graphic_chipper(machine: Node2D, body_node: Node2D, start_pos: Vector2
 	s_leg_r.position = Vector2(24, 92)
 	sucked.add_child(s_leg_r)
 	_fx_layer.add_child(sucked)
+	_track_chipper_fx(sucked, 1.5) # Guaranteed cleanup!
 
 	spawn_comic_popup("INTO THE CHIPPER!", machine.position + Vector2(0, -165), Color(1.0, 0.78, 0.16))
 
@@ -1247,7 +1454,11 @@ func _run_graphic_chipper(machine: Node2D, body_node: Node2D, start_pos: Vector2
 	tw.tween_property(sucked, "scale", Vector2(0.28, 0.22), 0.32)
 	tw.tween_property(sucked, "rotation", -0.45, 0.32)
 	tw.set_parallel(false)
-	tw.tween_callback(sucked.queue_free)
+	tw.tween_callback(func() -> void:
+		_chipper_fx_nodes.erase(sucked)
+		if is_instance_valid(sucked):
+			sucked.queue_free()
+	)
 
 	var sprayed_parts: Array[Sprite2D] = []
 	var landing_spot := Vector2(
@@ -1282,6 +1493,7 @@ func _run_graphic_chipper(machine: Node2D, body_node: Node2D, start_pos: Vector2
 				part.position = spout
 				part.z_index = 36
 				_fx_layer.add_child(part)
+				_track_chipper_fx(part, 2.5) # Guaranteed cleanup!
 				sprayed_parts.append(part)
 
 				var mid := spout + Vector2(randf_range(90, 210), randf_range(-210, -85))
@@ -1297,22 +1509,22 @@ func _run_graphic_chipper(machine: Node2D, body_node: Node2D, start_pos: Vector2
 
 	tw.tween_property(body_node, "position", Vector2.ZERO, 0.08)
 	tw.parallel().tween_property(body_node, "rotation", 0.0, 0.08)
-	tw.tween_interval(0.32)
+	tw.tween_interval(0.30)
 	tw.tween_callback(func() -> void:
 		for p in sprayed_parts:
 			if is_instance_valid(p):
 				var ztw := p.create_tween()
 				ztw.set_parallel(true)
-				ztw.tween_property(p, "position", landing_spot + Vector2(0, -60), 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
-				ztw.tween_property(p, "scale", Vector2(0.1, 0.1), 0.24)
+				ztw.tween_property(p, "position", landing_spot + Vector2(0, -60), 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+				ztw.tween_property(p, "scale", Vector2(0.1, 0.1), 0.22)
 				ztw.set_parallel(false)
 				ztw.tween_callback(p.queue_free)
 	)
-	tw.tween_interval(0.25)
+	tw.tween_interval(0.24)
 	tw.tween_callback(func() -> void:
-		if buddy != null:
-			buddy.set_in_machine(false)
-			buddy.launch_from_position(landing_spot + Vector2(0, -70), Vector2(randf_range(-220, 220), -620.0))
+		if is_instance_valid(target_b):
+			target_b.set_in_machine(false)
+			target_b.launch_from_position(landing_spot + Vector2(0, -70), Vector2(randf_range(-220, 220), -620.0))
 			AudioManager.play_sfx("boing", 1.0, 50)
 			AudioManager.play_voice("big_hurt", false, 500)
 			camera.add_trauma(0.55)
@@ -1321,13 +1533,14 @@ func _run_graphic_chipper(machine: Node2D, body_node: Node2D, start_pos: Vector2
 			spawn_comic_popup("POOF! RE-STUFFED!", landing_spot + Vector2(0, -140), Color(1.0, 0.88, 0.22))
 			spawn_confetti_burst(landing_spot + Vector2(0, -60), 26)
 			spawn_coin_fountain(landing_spot + Vector2(0, -60), 8)
+		_machine_buddy = null
 		_machine_busy = false
 		_machine_cooldown = 1.4
 		_despawn_active_machine()
 	)
 
 
-func _run_graphic_washer(machine: Node2D, body_node: Node2D) -> void:
+func _run_graphic_washer(machine: Node2D, body_node: Node2D, target_b: BuddyRagdoll) -> void:
 	var spin_buddy := body_node.get_node_or_null("SpinBuddy") as Node2D
 	var glass := body_node.get_node_or_null("Glass") as Sprite2D
 	if spin_buddy != null:
@@ -1362,11 +1575,11 @@ func _run_graphic_washer(machine: Node2D, body_node: Node2D) -> void:
 	tw.tween_callback(func() -> void:
 		if spin_buddy != null:
 			spin_buddy.visible = false
-		if buddy != null:
+		if is_instance_valid(target_b):
 			var exit_pos := machine.position + Vector2(0, -90)
-			buddy.set_in_machine(false)
-			buddy.launch_from_position(exit_pos, Vector2(randf_range(-880, 880), -1480.0))
-			buddy.apply_soaked_wash(5.0)
+			target_b.set_in_machine(false)
+			target_b.launch_from_position(exit_pos, Vector2(randf_range(-880, 880), -1480.0))
+			target_b.apply_soaked_wash(5.0)
 			AudioManager.play_sfx("bomb_pop", 1.2, 50)
 			AudioManager.play_sfx("splash", 1.0, 50)
 			camera.add_trauma(0.62)
@@ -1377,6 +1590,7 @@ func _run_graphic_washer(machine: Node2D, body_node: Node2D) -> void:
 			spawn_droplet_burst(exit_pos, Color(0.75, 0.96, 1.0), 22)
 			spawn_star_burst(exit_pos, 10)
 			spawn_coin_fountain(exit_pos, 8)
+		_machine_buddy = null
 		_machine_busy = false
 		_machine_cooldown = 1.4
 		_despawn_active_machine()
@@ -1398,12 +1612,15 @@ func _fire_freeze_ray(world_pos: Vector2) -> void:
 	tw.tween_callback(line.queue_free)
 
 	spawn_droplet_burst(world_pos, Color(0.68, 0.95, 1.0), 16)
-	if buddy != null and world_pos.distance_to(buddy.get_center_pos()) < 260.0:
-		buddy.freeze_buddy(5.0)
-		SaveManager.add_ko_damage(16.0)
-		spawn_comic_popup("BRRR!!", buddy.get_center_pos() + Vector2(0, -100), Color(0.54, 0.92, 1.0))
-		spawn_coin_fountain(buddy.get_center_pos(), 3)
-	else:
+	var froze_any := false
+	for b in _valid_buddies():
+		if b.visible and world_pos.distance_to(b.get_center_pos()) < 260.0:
+			b.freeze_buddy(5.0)
+			SaveManager.add_ko_damage(16.0)
+			spawn_comic_popup("BRRR!!", b.get_center_pos() + Vector2(0, -100), Color(0.54, 0.92, 1.0))
+			spawn_coin_fountain(b.get_center_pos(), 3)
+			froze_any = true
+	if not froze_any:
 		AudioManager.play_sfx("ice_freeze", -3.0, 90)
 
 
@@ -1441,8 +1658,9 @@ func _spawn_ball_or_duck(world_pos: Vector2) -> void:
 	body.add_child(sp)
 
 	var vel := Vector2(randf_range(-240, 240), randf_range(-260, -80))
-	if buddy != null and buddy.visible:
-		vel = (buddy.get_center_pos() - body.position).normalized() * 720.0
+	var cb := _closest_visible_buddy(body.position)
+	if cb != null:
+		vel = (cb.get_center_pos() - body.position).normalized() * 720.0
 	body.linear_velocity = vel
 	body.angular_velocity = randf_range(-6.0, 6.0)
 
@@ -1452,12 +1670,12 @@ func _spawn_ball_or_duck(world_pos: Vector2) -> void:
 	)
 
 	add_child(body)
-	_register_prop(body, PROP_LIFETIME)
+	_register_prop(body, GameData.PROP_LIFETIME_SEC)
 	AudioManager.play_sfx("squeak" if is_duck else "pop", -2.0, 50)
 
 
 # =============================================================================
-# TAB 5: 4 SECRET SUPER-WEAPONS (FLAMETHROWER, BUZZSAW, ORBITAL LASER, TORNADO!)
+# TAB 5: 4 SECRET SUPER-WEAPONS (MULTI-BUDDY READY!)
 # =============================================================================
 func _fire_flamethrower_burst(target_pos: Vector2) -> void:
 	_show_muzzle_gun(_tex_flamethrower, target_pos)
@@ -1484,8 +1702,10 @@ func _fire_flamethrower_burst(target_pos: Vector2) -> void:
 		tw.set_parallel(false)
 		tw.tween_callback(fl.queue_free)
 
-	if _hit_buddy_near(target_pos, 210.0, 720.0, 12.0):
-		buddy.apply_soot(4.5)
+	var hits := _hit_buddies_near(target_pos, 215.0, 720.0, 12.0)
+	if not hits.is_empty():
+		for b in hits:
+			b.apply_soot(4.5)
 		camera.add_trauma(0.24)
 		AudioManager.play_voice("fire", false, 850)
 		SaveManager.record_mission_event("fire_hit")
@@ -1494,18 +1714,18 @@ func _fire_flamethrower_burst(target_pos: Vector2) -> void:
 
 
 func _apply_buzzsaw_at(world_pos: Vector2) -> void:
-	if _saw_hit_cooldown > 0.0 or buddy == null or not buddy.visible:
+	if _saw_hit_cooldown > 0.0:
 		return
-	if buddy.get_center_pos().distance_to(world_pos) < 165.0:
+	_check_treasure_hit(world_pos, 110.0)
+	var hits := _blast_buddies(world_pos, 1580.0, 680.0, 175.0)
+	if not hits.is_empty():
 		_saw_hit_cooldown = 0.24
 		AudioManager.play_sfx("saw_buzz", 1.2, 80)
 		AudioManager.play_voice("saw", false, 950)
 		camera.add_trauma(0.45)
 		camera.trigger_hitstop(0.028)
-		_blast_all_limbs(world_pos, 1580.0, 680.0, 260.0)
-		SaveManager.add_ko_damage(18.0)
+		SaveManager.add_ko_damage(18.0 * float(hits.size()))
 		SaveManager.record_mission_event("saw_hit")
-		# Spray bright sparks + fluffy white plush cotton stuffing!
 		spawn_star_burst(world_pos, 10)
 		_spawn_radial_particles(world_pos, _tex_fluff, 8, Color.WHITE, 120.0, 310.0, 0.65)
 		spawn_comic_popup("BZZZZ!!", world_pos + Vector2(0, -55), Color(1.0, 0.88, 0.22))
@@ -1524,7 +1744,6 @@ func _fire_orbital_mega_laser(target_pos: Vector2) -> void:
 	_spawn_shockwave(Vector2(x, bot_y - 30.0), Color(0.45, 0.94, 1.0, 1.0), 3.4, 0.40)
 	decals.add_scorch_mark(Vector2(x, bot_y - 40.0), 1.5)
 
-	# Giant full-screen vertical plasma pillar!
 	var outer := Line2D.new()
 	outer.width = 135.0
 	outer.default_color = Color(0.22, 0.82, 1.0, 0.85)
@@ -1549,14 +1768,24 @@ func _fire_orbital_mega_laser(target_pos: Vector2) -> void:
 		tw.set_parallel(false)
 		tw.tween_callback(beam.queue_free)
 
-	if buddy != null and buddy.visible and absf(buddy.get_center_pos().x - x) < 210.0:
-		_blast_all_limbs(Vector2(x, bot_y), 2550.0, 1650.0, 900.0)
-		buddy.apply_electric_shock(0.85)
-		buddy.apply_soot(3.5)
+	if is_instance_valid(_treasure_box) and absf(_treasure_box.position.x - x) < 160.0:
+		_smash_treasure_box()
+
+	var hit_cnt := 0
+	for b in _valid_buddies():
+		if b.visible and absf(b.get_center_pos().x - x) < 215.0:
+			for limb: BuddyLimb in b.limbs.values():
+				limb.linear_velocity = Vector2(randf_range(-520, 520), -2350.0)
+				limb.angular_velocity = randf_range(-24, 24)
+			b.apply_electric_shock(0.85)
+			b.apply_soot(3.5)
+			SaveManager.add_ko_damage(36.0)
+			spawn_coin_fountain(Vector2(x, b.get_center_pos().y), 6)
+			hit_cnt += 1
+	if hit_cnt > 0:
 		AudioManager.play_voice("laser", true, 400)
-		SaveManager.add_ko_damage(36.0)
 		SaveManager.record_mission_event("laser_hit")
-		spawn_coin_fountain(Vector2(x, buddy.get_center_pos().y), 8)
+		_celebrate_multi_hit(hit_cnt, Vector2(x, target_pos.y))
 	spawn_comic_popup("MEGA LASER!!", Vector2(x, target_pos.y - 60.0), Color(0.45, 0.96, 1.0))
 	spawn_star_burst(Vector2(x, bot_y - 40.0), 18)
 
@@ -1578,7 +1807,7 @@ func _spawn_tornado(world_pos: Vector2) -> void:
 	add_child(t)
 
 	_active_tornado = t
-	_tornado_timer = 6.5
+	_tornado_timer = GameData.TORNADO_LIFETIME_SEC
 	_tornado_dir = 1.0 if t.position.x < play_rect.get_center().x else -1.0
 	AudioManager.play_sfx("mixer_spin", 1.5, 80)
 	AudioManager.play_voice("tornado", true, 300)
@@ -1592,34 +1821,31 @@ func _process_tornado(delta: float) -> void:
 		sp.scale.x = 1.35 * (1.0 + 0.16 * sin(Time.get_ticks_msec() * 0.025))
 		sp.skew = sin(Time.get_ticks_msec() * 0.014) * 0.16
 
-	# Sweep roaring tornado back and forth across the room!
 	_active_tornado.position.x += _tornado_dir * 310.0 * delta
 	if _active_tornado.position.x < play_rect.position.x + 115.0:
 		_tornado_dir = 1.0
 	elif _active_tornado.position.x > play_rect.position.x + play_rect.size.x - 115.0:
 		_tornado_dir = -1.0
 
-	# Violently swirl Buddy & props upward inside the funnel!
 	var vortex_center := _active_tornado.position + Vector2(0, -70)
-	if buddy != null and buddy.visible:
-		var d := vortex_center.distance_to(buddy.get_center_pos())
-		if d < 360.0:
+	for b in _valid_buddies():
+		if not b.visible:
+			continue
+		if vortex_center.distance_to(b.get_center_pos()) < 380.0:
 			camera.add_trauma(0.14)
-			for limb: BuddyLimb in buddy.limbs.values():
+			for limb: BuddyLimb in b.limbs.values():
 				var to_c := vortex_center - limb.global_position
 				var dir := to_c.normalized()
 				var swirl := Vector2(-dir.y, dir.x) * 2600.0
 				limb.apply_central_force((dir * 2800.0 + swirl + Vector2(0, -2100.0)) * limb.mass)
 				limb.angular_velocity = clampf(limb.angular_velocity + 12.0 * delta, -22.0, 22.0)
-			if randf() < delta * 2.5:
+			if randf() < delta * 2.2:
 				SaveManager.add_ko_damage(6.0)
-				spawn_star_burst(buddy.get_center_pos(), 3)
+				spawn_star_burst(b.get_center_pos(), 3)
 
 	if _tornado_timer <= 0.0:
-		# Final hilarious fling out of the tornado & clean auto-despawn!
-		if buddy != null and buddy.visible:
-			_blast_all_limbs(_active_tornado.position, 2100.0, 1200.0, 500.0)
-			spawn_coin_fountain(_active_tornado.position, 6)
+		_blast_buddies(_active_tornado.position, 2100.0, 1200.0, 520.0)
+		spawn_coin_fountain(_active_tornado.position, 6)
 		var old := _active_tornado
 		_active_tornado = null
 		var tw := old.create_tween()

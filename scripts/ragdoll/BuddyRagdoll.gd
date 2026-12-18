@@ -23,6 +23,8 @@ var joints: Array[PinJoint2D] = []
 var head: BuddyLimb
 var torso: BuddyLimb
 var pelvis: BuddyLimb
+var buddy_index: int = 0
+var spawn_x_offset: float = 0.0
 
 # Live expression & eyes
 var expression: ExpressionState = ExpressionState.IDLE
@@ -85,11 +87,16 @@ func _ready() -> void:
 	_tex_smoke = load("res://assets/sprites/toys/smoke_puff.png")
 	_preload_head_textures()
 	_build_floor_shadow()
-	_build_ragdoll(Vector2(360, 520))
-	_build_speech_bubble()
-	apply_outfit(SaveManager.selected_outfit)
-	SaveManager.outfit_changed.connect(apply_outfit)
-	AudioManager.voice_spoken.connect(_on_voice_spoken)
+	_build_ragdoll(Vector2(360 + spawn_x_offset, 520))
+	if buddy_index == 0:
+		_build_speech_bubble()
+		apply_outfit(SaveManager.selected_outfit)
+		SaveManager.outfit_changed.connect(apply_outfit)
+		AudioManager.voice_spoken.connect(_on_voice_spoken)
+	else:
+		# Give extra Buddies fun distinct outfits so kids can easily tell all 2–3 Buddies apart!
+		var alt_outfits := ["pirate", "dino", "crown", "superhero", "clown", "beanie"]
+		apply_outfit(alt_outfits[(buddy_index * 2 + randi() % 2) % alt_outfits.size()])
 
 
 func _preload_head_textures() -> void:
@@ -721,7 +728,18 @@ func add_body_splat(world_pos: Vector2, color: Color, is_pie: bool = false) -> v
 	sp.z_index = 6
 	best_limb.add_child(sp)
 	_body_splats.append(sp)
-	while _body_splats.size() > 14:
+
+	# Auto-fade stick-on body/face splats using global BODY_SPLAT_LIFETIME_SEC!
+	var stw := sp.create_tween()
+	stw.tween_interval(maxf(1.0, GameData.BODY_SPLAT_LIFETIME_SEC - 1.2))
+	stw.tween_property(sp, "modulate:a", 0.0, 1.2)
+	stw.tween_callback(func() -> void:
+		_body_splats.erase(sp)
+		if is_instance_valid(sp):
+			sp.queue_free()
+	)
+
+	while _body_splats.size() > GameData.MAX_BODY_SPLATS:
 		var old: Sprite2D = _body_splats.pop_front()
 		if is_instance_valid(old):
 			old.queue_free()
@@ -984,9 +1002,11 @@ func reset_to_center() -> void:
 		_bubble_overlay.visible = false
 		_update_limb_gravity()
 
-	# Spawn Buddy sitting comfortably near the lower-center of the playroom (above floor!)
+	# Spawn Buddy sitting comfortably near the lower-center (offset nicely for 1, 2, or 3 Buddies!)
 	var center := Vector2(
-		_room_rect.get_center().x,
+		clampf(_room_rect.get_center().x + spawn_x_offset,
+			_room_rect.position.x + 110.0,
+			_room_rect.position.x + _room_rect.size.x - 110.0),
 		clampf(_room_rect.position.y + _room_rect.size.y - 235.0,
 			_room_rect.position.y + 180.0,
 			_room_rect.position.y + _room_rect.size.y - 190.0)

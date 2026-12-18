@@ -10,6 +10,7 @@ extends CanvasLayer
 signal toy_selected(toy_id: String)
 signal wash_requested()
 signal reset_room_requested()
+signal buddy_count_cycled(new_count: int)
 
 var _font: Font
 var _root: Control
@@ -38,6 +39,8 @@ var _hint_tween: Tween
 var _coin_label: Label
 var _coin_icon: TextureRect
 var _fps_label: Label
+var _buddy_count_btn: Button
+var _buddy_count: int = 1
 
 var _tab_buttons: Array[Button] = []
 var _toy_row: HBoxContainer
@@ -290,6 +293,24 @@ func _build_top_bar() -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hbox.add_child(spacer)
+
+	# 1x / 2x / 3x Multi-Buddy Pill Button!
+	_buddy_count_btn = Button.new()
+	_buddy_count_btn.text = "1x"
+	_buddy_count_btn.icon = load("res://assets/icons/icon_buddies.png")
+	_buddy_count_btn.expand_icon = true
+	_buddy_count_btn.custom_minimum_size = Vector2(92, 62)
+	_style_icon_button(_buddy_count_btn, Color(1.0, 0.72, 0.24), Color(0.68, 0.34, 0.06), 20, 4)
+	_buddy_count_btn.add_theme_font_size_override(&"font_size", 24)
+	_buddy_count_btn.add_theme_color_override(&"font_color", Color(0.20, 0.10, 0.04))
+	_buddy_count_btn.pressed.connect(func() -> void:
+		AudioManager.play_sfx("unlock", -2.0, 40)
+		_buddy_count = (_buddy_count % 3) + 1
+		_buddy_count_btn.text = "%dx" % _buddy_count
+		buddy_count_cycled.emit(_buddy_count)
+		_show_hint("%d %s in the room!" % [_buddy_count, "Buddy" if _buddy_count == 1 else "Buddies"])
+	)
+	hbox.add_child(_buddy_count_btn)
 
 	hbox.add_child(_make_hud_icon_btn("res://assets/icons/icon_outfits.png", func() -> void:
 		AudioManager.play_sfx("ui_pop", -2.0, 40)
