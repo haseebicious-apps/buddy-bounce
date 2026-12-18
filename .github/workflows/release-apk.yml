@@ -117,11 +117,8 @@ jobs:
         env:
           VERSION_NAME: ${{ steps.ver.outputs.version }}
           VERSION_CODE: ${{ steps.ver.outputs.version_code }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.SIGNING_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.SIGNING_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
           ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           mkdir -p "${HOME}/.config/godot"
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/java_sdk_path = "%s"\nexport/android/android_sdk_path = "%s"\n' \
@@ -131,36 +128,38 @@ jobs:
           sed -i "s|^config/version=.*|config/version=\"${VERSION_NAME}\"|" project.godot
           sed -i "s|^version/code=.*|version/code=${VERSION_CODE}|" export_presets.cfg
           sed -i "s|^version/name=.*|version/name=\"${VERSION_NAME}\"|" export_presets.cfg
-          printf 'keystore/release="%s"\nkeystore/release_user="%s"\nkeystore/release_password="%s"\n' \
-            "${KEYSTORE_PATH}" "${KEY_ALIAS}" "${KEY_PASSWORD}" >> export_presets.cfg
+          # Export unsigned from Godot so zipalign + apksigner sign cleanly with separate store & key passwords
+          sed -i "s|^package/signed=.*|package/signed=false|" export_presets.cfg
 
-      - name: Import resources and export signed ARM64 release APK
+      - name: Import resources, export ARM64 release APK, align, sign & verify
         shell: bash
         env:
-          GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ runner.temp }}/release.keystore
-          GODOT_ANDROID_KEYSTORE_RELEASE_USER: ${{ secrets.KEY_ALIAS || secrets.SIGNING_KEY_ALIAS }}
-          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.SIGNING_KEY_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.SIGNING_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           GODOT_BIN="${RUNNER_TEMP}/godot-bin/Godot_v${GODOT_VERSION}_linux.x86_64"
+          KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
           mkdir -p builds
+          RAW_APK="${RUNNER_TEMP}/raw-unsigned.apk"
           OUT_APK="${GITHUB_WORKSPACE}/builds/${{ steps.ver.outputs.apk_name }}"
 
           "${GODOT_BIN}" --headless --import --quit
-          "${GODOT_BIN}" --headless --export-release "${EXPORT_PRESET}" "${OUT_APK}"
-          ls -lh "${OUT_APK}"
+          "${GODOT_BIN}" --headless --export-release "${EXPORT_PRESET}" "${RAW_APK}"
 
-      - name: Verify APK signature
-        shell: bash
-        run: |
-          set -euo pipefail
-          OUT_APK="${GITHUB_WORKSPACE}/builds/${{ steps.ver.outputs.apk_name }}"
-          APKSIGNER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
-          if [[ -n "${APKSIGNER}" ]]; then
-            "${APKSIGNER}" verify --verbose "${OUT_APK}"
-          else
-            jarsigner -verify -verbose -certs "${OUT_APK}"
-          fi
+          BUILD_TOOLS="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+          echo "Using Android build-tools: ${BUILD_TOOLS}"
+          "${BUILD_TOOLS}/zipalign" -f -p 4 "${RAW_APK}" "${OUT_APK}"
+          "${BUILD_TOOLS}/apksigner" sign \
+            --ks "${KEYSTORE_PATH}" \
+            --ks-key-alias "${KEY_ALIAS}" \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --out "${OUT_APK}" \
+            "${OUT_APK}"
+          "${BUILD_TOOLS}/apksigner" verify --verbose "${OUT_APK}"
+          ls -lh "${OUT_APK}"
 
       - name: Publish signed APK directly to GitHub Releases
         uses: softprops/action-gh-release@v2
